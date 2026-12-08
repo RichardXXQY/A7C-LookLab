@@ -11,6 +11,18 @@
 #ifndef A7C_STATE_DIR
 #define A7C_STATE_DIR       "/setting/a7c_enhance"
 #endif
+#ifndef A7C_RAM_STATE_PATH
+#define A7C_RAM_STATE_PATH  "/tmp_bt/a7c_state.bin"
+#endif
+#ifndef A7C_RAM_STATE_TMP
+#define A7C_RAM_STATE_TMP   "/tmp_bt/a7c_state.tmp"
+#endif
+#ifndef A7C_RAM_LOOKS_PATH
+#define A7C_RAM_LOOKS_PATH  "/tmp_bt/a7c_looks.bin"
+#endif
+#ifndef A7C_RAM_LOOKS_TMP
+#define A7C_RAM_LOOKS_TMP   "/tmp_bt/a7c_looks.tmp"
+#endif
 #ifndef A7C_STATE_PATH
 #define A7C_STATE_PATH      A7C_STATE_DIR "/state.bin"
 #endif
@@ -336,13 +348,53 @@ static inline int a7c_bundle_validate(const uint8_t *data, uint32_t size,
     return 0;
 }
 
-static inline void a7c_bundle_decode_slot(const uint8_t *rec, uint32_t slot_idx,
-                                          A7cLookSlotPacket *pkt) {
+static inline int a7c_has_persistent_dir(void) {
+    return a7c_sc2(A7C_NR_ACCESS, (long)A7C_STATE_DIR, 0L) == 0;
+}
+
+static inline const char *a7c_active_state_path(void) {
+    return a7c_has_persistent_dir() ? A7C_STATE_PATH : A7C_RAM_STATE_PATH;
+}
+
+static inline const char *a7c_active_state_tmp(void) {
+    return a7c_has_persistent_dir() ? A7C_STATE_TMP_PATH : A7C_RAM_STATE_TMP;
+}
+
+static inline const char *a7c_active_looks_path(void) {
+    return a7c_has_persistent_dir() ? A7C_LOOKS_PATH : A7C_RAM_LOOKS_PATH;
+}
+
+static inline const char *a7c_active_looks_tmp(void) {
+    return a7c_has_persistent_dir() ? (A7C_STATE_DIR "/looks.tmp") : A7C_RAM_LOOKS_TMP;
+}
+
+static inline void a7c_bundle_decode_slot(const uint8_t *rec, uint32_t stride,
+                                          uint32_t slot_idx, A7cLookSlotPacket *pkt) {
     a7c_memset(pkt, 0, sizeof(*pkt));
     pkt->slot_idx = slot_idx;
     pkt->grid_enabled = a7c_rd32(rec + 100u) & 1u;
     a7c_memcpy(pkt->matrix, rec + 112u, sizeof(pkt->matrix));
     a7c_memcpy(pkt->coef, rec + 132u, sizeof(pkt->coef));
+    if (stride == ZVC_REC_V2) {
+        int all_zero = 1;
+        for (int i = 0; i < 8; i++) {
+            if (pkt->coef[i] != 0) { all_zero = 0; break; }
+        }
+        if (all_zero) {
+            for (int i = 0; i < 4; i++) {
+                int v = (int)(int16_t)a7c_rd16(rec + 2152u + (uint32_t)i * 2u);
+                if (v < -256) v = -256;
+                if (v > 255) v = 255;
+                pkt->coef[i] = (int16_t)v;
+            }
+            for (int i = 4; i < 8; i++) {
+                int v = (int)(int16_t)a7c_rd16(rec + 2152u + (uint32_t)i * 2u) + 128;
+                if (v < 0) v = 0;
+                if (v > 255) v = 255;
+                pkt->coef[i] = (int16_t)v;
+            }
+        }
+    }
     pkt->pad0 = 0u;
     a7c_memcpy(pkt->gamma96, rec + 148u, sizeof(pkt->gamma96));
     a7c_memcpy(pkt->grid1620, rec + 532u, sizeof(pkt->grid1620));
@@ -378,7 +430,7 @@ static inline int a7c_zvc_upload_bundle(const uint8_t *data, uint32_t size,
     A7cLookSlotPacket pkt;
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *rec = data + ZVC_BUNDLE_HDR + i * stride;
-        a7c_bundle_decode_slot(rec, i, &pkt);
+        a7c_bundle_decode_slot(rec, stride, i, &pkt);
         long lrc = a7c_sc3(A7C_NR_WRITE, (long)ZVC_FD_LOAD,
                            (long)&pkt, (long)sizeof(pkt));
         if (lrc < 0) {

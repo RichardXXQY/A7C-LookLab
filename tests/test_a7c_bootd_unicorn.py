@@ -38,7 +38,7 @@ def make_guard_bytes(strikes: int) -> bytes:
     return body + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF)
 
 
-def run_bootd(files: dict[str, bytes]) -> dict:
+def run_bootd(files: dict[str, bytes], argv: list[str] | None = None, zvc_preloaded: bool = False) -> dict:
     elf = (OUT / "boot" / "a7c_bootd_arm").read_bytes()
     assert elf[:4] == b"\x7fELF" and elf[4] == 1 and elf[18] == 40, "Not ARM32 ELF"
     entry, phoff = struct.unpack_from("<II", elf, 24)
@@ -63,11 +63,16 @@ def run_bootd(files: dict[str, bytes]) -> dict:
     stack_lo = 0x7E000000
     mu.mem_map(stack_lo, 0x40000)
     sp = stack_lo + 0x3F000
-    # Minimal Linux ARM initial stack: argc=1, argv=["a7c_bootd_arm", NULL], envp=[NULL], auxv=[AT_PAGESZ, 4096, AT_NULL, 0]
-    arg0_addr = stack_lo + 0x3F800
-    mu.mem_write(arg0_addr, b"a7c_bootd_arm\x00")
-    init_stack = struct.pack("<7I", 1, arg0_addr, 0, 0, 6, 4096, 0)
-    mu.mem_write(sp, init_stack)
+    args = argv if argv else ["a7c_bootd_arm"]
+    str_ptr = stack_lo + 0x3F800
+    arg_ptrs = []
+    for a in args:
+        ab = a.encode("utf-8") + b"\x00"
+        mu.mem_write(str_ptr, ab)
+        arg_ptrs.append(str_ptr)
+        str_ptr += (len(ab) + 3) & ~3
+    words = [len(args), *arg_ptrs, 0, 0, 6, 4096, 0]
+    mu.mem_write(sp, struct.pack(f"<{len(words)}I", *words))
     mu.reg_write(A.UC_ARM_REG_SP, sp)
 
     vfs = {k: bytearray(v) for k, v in files.items()}
@@ -79,7 +84,7 @@ def run_bootd(files: dict[str, bytes]) -> dict:
         "exit_code": None,
         "stdout": bytearray(),
         "init_module_calls": 0,
-        "zvc_loaded": False,
+        "zvc_loaded": zvc_preloaded,
         "catalog_count": 0,
         "catalog_digest": 0,
         "staging_count": 0,
@@ -249,7 +254,7 @@ def run_bootd(files: dict[str, bytes]) -> dict:
             ret(-38)
 
     mu.hook_add(uc.UC_HOOK_INTR, on_intr)
-    mu.emu_start(entry, 0, count=5_000_000)
+    mu.emu_start(entry, 0, count=25_000_000)
     state["vfs"] = vfs
     state["stdout_str"] = state["stdout"].decode("utf-8", errors="replace")
     return state
@@ -334,6 +339,19 @@ def main() -> int:
     assert res6["exit_code"] == 0 and res6["loaded_slots"] == 0 and not res6["apply_log"]
     assert "A7C_LOOK=BUNDLE_ERR" in res6["stdout_str"] and "A7C_BOOT=OK" in res6["stdout_str"]
     print("PASS Scenario 6: Corrupt looks.bin CRC32 rejected with zero FD_LOAD writes")
+
+    # Scenario 7: Pure-RAM --load-bundle mode on real 14-look daily bundle (0 B to /setting!)
+    daily14 = (OUT / "a7c_daily_14.bin").read_bytes()
+    res7 = run_bootd(
+        {"/tmp_bt/a7c_daily_14.bin": daily14},
+        argv=["a7c_bootd_arm", "--load-bundle", "/tmp_bt/a7c_daily_14.bin"],
+        zvc_preloaded=True,
+    )
+    assert res7["exit_code"] == 0 and res7["loaded_slots"] == 14 and res7["catalog_count"] == 14
+    assert "A7C_LOAD=OK" in res7["stdout_str"]
+    assert "/tmp_bt/a7c_state.bin" in res7["vfs"]
+    assert not any(k.startswith("/setting/") for k in res7["vfs"])
+    print("PASS Scenario 7: Pure-RAM --load-bundle uploaded 14-look daily bundle with 0 B flash writes")
 
     print("RESULT PASS 0")
     return 0

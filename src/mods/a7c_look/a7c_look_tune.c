@@ -82,7 +82,8 @@ static uint8_t map_fade(uint8_t idx) {
 }
 
 static int save_cached_bundle(const uint8_t *buf, uint32_t size) {
-    const char *tmp = A7C_STATE_DIR "/looks.tmp";
+    const char *tmp = a7c_active_looks_tmp();
+    const char *dst = a7c_active_looks_path();
     long fd = a7c_sc3(A7C_NR_OPEN, (long)tmp, A7C_O_WRONLY | A7C_O_CREAT | A7C_O_TRUNC, 0644);
     if (fd < 0) return -1;
     uint32_t sent = 0;
@@ -97,7 +98,7 @@ static int save_cached_bundle(const uint8_t *buf, uint32_t size) {
         sent += (uint32_t)n;
     }
     a7c_sc1(A7C_NR_CLOSE, fd);
-    if (a7c_sc2(A7C_NR_RENAME, (long)tmp, (long)A7C_LOOKS_PATH) < 0) {
+    if (a7c_sc2(A7C_NR_RENAME, (long)tmp, (long)dst) < 0) {
         a7c_sc1(A7C_NR_UNLINK, (long)tmp);
         return -3;
     }
@@ -106,7 +107,7 @@ static int save_cached_bundle(const uint8_t *buf, uint32_t size) {
 
 static void apply_tune(int allow_triggers) {
     A7cEnhanceState st;
-    a7c_state_load(A7C_STATE_PATH, &st);
+    a7c_state_load(a7c_active_state_path(), &st);
 
     uint8_t sd_val = __smod_bss[6];
     uint8_t rst_val = __smod_bss[7];
@@ -156,7 +157,7 @@ static void apply_tune(int allow_triggers) {
     __smod_bss[8] = sd_val;
 
     a7c_zvc_apply(st.enabled ? (uint32_t)st.active_slot : 0u, adj);
-    a7c_state_save(A7C_STATE_TMP_PATH, A7C_STATE_PATH, &st);
+    a7c_state_save(a7c_active_state_tmp(), a7c_active_state_path(), &st);
 }
 
 __attribute__((section(".text.arri_life"), used))
@@ -171,7 +172,7 @@ __attribute__((used))
 void a7clook_tune_off(int reason) {
     (void)reason;
     A7cEnhanceState st;
-    a7c_state_load(A7C_STATE_PATH, &st);
+    a7c_state_load(a7c_active_state_path(), &st);
     A7cLookAdjust neutral = a7c_default_adjust();
     st.contrast = neutral.contrast;
     st.saturation = neutral.saturation;
@@ -180,7 +181,7 @@ void a7clook_tune_off(int reason) {
     st.fade = neutral.fade;
     st.strength10 = neutral.strength10;
     a7c_zvc_apply(st.enabled ? (uint32_t)st.active_slot : 0u, neutral);
-    a7c_state_save(A7C_STATE_TMP_PATH, A7C_STATE_PATH, &st);
+    a7c_state_save(a7c_active_state_tmp(), a7c_active_state_path(), &st);
 }
 
 __attribute__((used))

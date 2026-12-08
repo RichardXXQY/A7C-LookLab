@@ -50,7 +50,13 @@
   - **保 WBI 1 秒瞬启的极速 SD-Boot 套件**（[build_a7c_boot.py](../src/boot/build_a7c_boot.py)）：
     - `out/boot/a7c_preload.so`（2,036 B，零 `libc.so` 依赖）：仅在 `/usr/bin/bsa_server` 时双 `fork` 异步拉起，不阻塞 WBI 瞬启。
     - `out/boot/a7c_bootd_arm`（12,016 B，静态 ARMv7 Cortex-A5 musl，禁 NEON）：通过 [test_a7c_bootd_unicorn.py](../tests/test_a7c_bootd_unicorn.py) **6/6 真实开机与容错场景全 PASS**（正常开机自动 `init_module` + 9 槽包加载 + 自动恢复上次滤镜/6 轴 + 暂存 `mlv2` 与 3 插件 + 清零 `boot.guard`；SD `/A7C_OFF` 急停；2 次失败 `boot.guard` 自动熔断；Flash `disable` 开关；单次开机防重入锁；损坏 `looks.bin` CRC32 拒载）。
-- **[检查点] 下一步可选动作（进入统一真机验收前）**：
-  1. 编写一键部署/卸载脚本（先提供**零 Flash 纯 RAM 试跑模式**，再提供带全量校验与一键回滚的 **SD-Boot 安装/卸载模式**）；
-  2. （可选）补齐 `MenuTouchFull` 9 处待核位点，实现全菜单触控；
-  3. 用 `a7c-colorlab` 打包你想要的日常主力滤镜包（如索尼 FL/FL3、富士 CC/NC、理光 GR 正片/高对比黑白），连机进行最终统一验收。
+- **[完成] 最终验收前离线打磨 & 6 套全量回归 100% PASS**：
+  - [pack_daily_bundle.py](../src/colorlab/pack_daily_bundle.py) 从 MIT `ZV-E10-Custom-LUT` 打包出 14 款主力日常滤镜包 `out/a7c_daily_14.bin`（30,208 B，`ZVLOOK01` v1，完整校验）：索尼 FL / FL2 / FL3 / IN / PT、富士 Classic Chrome / Classic Neg / Provia / Reala Ace / Acros、理光 GR 正片 / 负片、徕卡 M9、柯达 Portra 400。
+  - [a7c_zvc_abi.h](../src/mods/a7c_look/a7c_zvc_abi.h) 增强两项关键特性：
+    1. **纯 RAM 零 Flash 自动回退**：未检测到 `/setting/a7c_enhance` 时自动将状态写入 `/tmp_bt/a7c_state.bin`，保证纯 RAM 验收 **0 字节写 Flash**；
+    2. **v2→v1 `coef24` 即时转换**：SD 卡 `/ZVC/*.bin` 即使直接放入 `ZV-E10-Custom-LUT` 官方 MIT v2 滤镜包，机内也能自动将居中 `coef24[4..7]` 加 `+128` 正确映射到 α7C v1 驱动。
+  - [deploy_a7c_enhance.py](../src/deploy_a7c_enhance.py) 落地 4 模式统一工具（`check` / `ram` / `install-sdboot --confirm-flash` / `uninstall-sdboot`），全文件 `FileControl` 逐字节回读校验，严守不动 WBI (`nflasha5`) 红线。
+  - **全部 6 套离线测试套件统一回归 100% PASS**（`test_colorlab` 6/6 + `PerfFix` + `mlv2 Core` 39/39 + `mlv2 Guard` 19/19 + `A7CLook Mods` 9/9 + `a7c_bootd` 7/7）。
+- **[当前阶段] 准备进入真机两阶段最终验收**：
+  - **阶段 A（零 Flash 纯 RAM 试跑）**：`--mode ram`，实机验证 60fps `PerfFix`、`A7C Look` 14 款日常滤镜一键直返、6 轴实时调色与 EVF/拨轮体验；拔电池 100% 复原。
+  - **阶段 B（确认满意后再由用户授权）**：`--mode install-sdboot --confirm-flash`，写入 `/setting/a7c_enhance/`（~150 KiB）+ 36 B `/etc/ld.so.preload`，实测保 WBI ~1 秒瞬启 + 断电换电池后自动恢复上次滤镜 + `/A7C_OFF` 急停验证。

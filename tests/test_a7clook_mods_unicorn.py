@@ -287,6 +287,9 @@ def make_runner(env: MockKernelEnv, mod_info: dict, load_base: int):
         elif sysno == 10:  # unlink
             env.files.pop(read_cstr(r0), None)
             ret(0)
+        elif sysno == 33:  # access
+            path = read_cstr(r0)
+            ret(0 if path in env.files else -2)
         elif sysno == 38:  # rename
             src, dst = read_cstr(r0), read_cstr(r1)
             if src not in env.files:
@@ -330,6 +333,7 @@ def unpack_adjust(packed: int) -> tuple[int, int, int, int, int, int]:
 
 def main() -> int:
     probe_bytes = (OUT / "a7c_probe9.bin").read_bytes()
+    v2_mit_bytes = (ROOT / "refs" / "ZV-E10-Custom-LUT" / "looks" / "bundles" / "ricoh-gr3-6.bin").read_bytes()
     sd_img = build_synthetic_fat32(root_files={}, zvc_files={"PROBE9.BIN": probe_bytes})
 
     pick = parse_smod_v2((OUT / "A7CLookPick.mod").read_bytes())
@@ -337,9 +341,20 @@ def main() -> int:
 
     assert pick["smnu_flags"] == 3, f"Expected RADIO|AUTO_CLOSE (3), got {pick['smnu_flags']}"
     assert tune["smnu_flags"] == 0 and tune["smnu_items"] == 8
-    print("PASS SMOD v2 & SMNU checksums verified for A7CLookPick.mod & A7CLookTune.mod")
+    print("PASS SMOD v2 & SMNU checksums verified for A7CLookPick.mod (15 radio) & A7CLookTune.mod")
 
+    # 0. Verify Pure-RAM Zero-Flash fallback when /setting/a7c_enhance does NOT exist!
+    ram_env = MockKernelEnv(sd_image=sd_img, initial_digest=0x11223344)
+    ram_mu, ram_bss, ram_call = make_runner(ram_env, pick, 0x40000000)
+    ram_mu.mem_write(ram_bss, bytes([2]))
+    ram_call(pick["on_off"], 1)
+    assert "/tmp_bt/a7c_state.bin" in ram_env.files, "Pure-RAM mode must save state to /tmp_bt/a7c_state.bin"
+    assert "/setting/a7c_enhance/state.bin" not in ram_env.files, "Pure-RAM mode must NEVER write /setting!"
+    print("PASS Pure-RAM zero-Flash auto-fallback -> wrote /tmp_bt/a7c_state.bin (0 B to /setting)")
+
+    # Persistent SD-Boot mode (/setting/a7c_enhance directory present)
     env = MockKernelEnv(sd_image=sd_img, initial_digest=0x11223344)
+    env.files["/setting/a7c_enhance"] = bytearray()
     pick_mu, pick_bss, pick_call = make_runner(env, pick, 0x40000000)
     tune_mu, tune_bss, tune_call = make_runner(env, tune, 0x41000000)
 
@@ -399,6 +414,24 @@ def main() -> int:
     assert env.files["/setting/a7c_enhance/state.bin"][8] == 0
     assert env.files["/setting/a7c_enhance/state.bin"][9] == 0
     print("PASS A7CLookPick off() -> FD_APPLY(0) + state.bin OFF")
+
+    # 8. Verify on-the-fly ZVLOOK01 v2 -> v1 coef24 conversion via SD hot-swap!
+    v2_sd = build_synthetic_fat32(root_files={}, zvc_files={"GR3.BIN": v2_mit_bytes})
+    v2_env = MockKernelEnv(sd_image=v2_sd, initial_digest=0xAABBCCDD)
+    v2_env.files["/setting/a7c_enhance"] = bytearray()
+    st_v2 = bytearray(struct.pack("<IIBBbbbbBBIII", 0x53433741, 1, 1, 1, 0, 0, 0, 0, 0, 10, 0xAABBCCDD, 6, 0))
+    st_v2 += struct.pack("<I", zlib.crc32(st_v2) & 0xFFFFFFFF)
+    v2_env.files["/setting/a7c_enhance/state.bin"] = st_v2
+    v2_mu, v2_bss, v2_call = make_runner(v2_env, tune, 0x41000000)
+    v2_mu.mem_write(v2_bss, bytes([0, 0, 0, 0, 0, 0, 0, 0]))
+    v2_call(tune["on_off"], 1)
+    v2_mu.mem_write(v2_bss, bytes([0, 0, 0, 0, 0, 0, 1, 0]))
+    v2_call(tune["cfg_off"], 2)
+    assert v2_env.hot_commits == 1 and len(v2_env.loaded_packets) == 6
+    # Slot 0 (GR Positive Film) must have non-zero translated coef[4..7] around 56..79 (not zero!)
+    c8 = struct.unpack_from("<8h", v2_env.loaded_packets[0], 26)
+    assert any(v > 0 for v in c8[4:8]), f"Expected v2->v1 translated coef[4..7], got {c8}"
+    print(f"PASS ZVLOOK01 v2 (MIT ricoh-gr3-6.bin) on-the-fly v1 coef8 translation -> {c8}")
 
     print("RESULT PASS 0")
     return 0

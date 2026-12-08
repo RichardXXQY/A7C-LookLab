@@ -26,7 +26,9 @@
 
 #define A7C_STAGE_MLV2      "/tmp_bt/mlv2"
 #define A7C_STAGE_MODS      "/tmp_bt/mods"
+#define A7C_BOOT_LOG        "/tmp_bt/a7c_boot.log"
 
+#define A7C_O_APPEND        02000L
 #define A7C_NR_FORK         2L
 #define A7C_NR_EXECVE       11L
 #define A7C_NR_WAIT4        114L
@@ -46,6 +48,19 @@ static void log_str(const char *s) {
     uint32_t n = 0;
     while (s[n]) n++;
     a7c_sc3(A7C_NR_WRITE, 1L, (long)s, (long)n);
+    long fd = a7c_sc3(A7C_NR_OPEN, (long)A7C_BOOT_LOG,
+                      A7C_O_WRONLY | A7C_O_CREAT | A7C_O_APPEND, 0644);
+    if (fd >= 0) {
+        a7c_sc3(A7C_NR_WRITE, fd, (long)s, (long)n);
+        a7c_sc1(A7C_NR_CLOSE, fd);
+    }
+}
+
+static int str_eq(const char *a, const char *b) {
+    while (*a && *b) {
+        if (*a++ != *b++) return 0;
+    }
+    return *a == 0 && *b == 0;
 }
 
 static int read_entire_file(const char *path, uint8_t *buf, uint32_t max_len) {
@@ -141,7 +156,31 @@ static int run_mlv2_guard_install(void) {
     return status == 0 ? 0 : -1;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    /* Pure-RAM helper mode: a7c_bootd_arm --load-bundle <path> (zero flash writes) */
+    if (argc >= 3 && str_eq(argv[1], "--load-bundle")) {
+        int bsz = read_entire_file(argv[2], g_file_buf, sizeof(g_file_buf));
+        if (bsz <= 0) {
+            log_str("A7C_LOAD=READ_ERR\n");
+            return 2;
+        }
+        uint32_t cnt = 0, crc = 0;
+        A7cLookAdjust adj = a7c_default_adjust();
+        int urc = a7c_zvc_upload_bundle(g_file_buf, (uint32_t)bsz,
+                                        0, 0u, 0u, adj, &cnt, &crc);
+        if (urc != 0) {
+            log_str("A7C_LOAD=UPLOAD_ERR\n");
+            return 3;
+        }
+        A7cEnhanceState st;
+        a7c_state_init_default(&st);
+        st.bundle_crc32 = crc;
+        st.catalog_count = cnt;
+        a7c_state_save(a7c_active_state_tmp(), a7c_active_state_path(), &st);
+        log_str("A7C_LOAD=OK\n");
+        return 0;
+    }
+
     /* 1. Flash disable flag */
     if (a7c_sc2(A7C_NR_ACCESS, (long)A7C_DISABLE_PATH, 0L) == 0) {
         log_str("A7C_BOOT=DISABLED\n");

@@ -13,7 +13,7 @@ extern volatile uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 
 static void apply_selected_slot(uint8_t slot) {
     A7cEnhanceState st;
-    a7c_state_load(A7C_STATE_PATH, &st);
+    a7c_state_load(a7c_active_state_path(), &st);
     A7cLookAdjust adj = {
         st.contrast, st.saturation, st.highlights,
         st.shadows, st.fade, st.strength10
@@ -37,7 +37,7 @@ static void apply_selected_slot(uint8_t slot) {
         st.enabled = 1u;
         a7c_zvc_apply((uint32_t)slot, adj);
     }
-    a7c_state_save(A7C_STATE_TMP_PATH, A7C_STATE_PATH, &st);
+    a7c_state_save(a7c_active_state_tmp(), a7c_active_state_path(), &st);
 }
 
 __attribute__((section(".text.arri_life"), used))

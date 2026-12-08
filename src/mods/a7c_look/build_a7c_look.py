@@ -133,7 +133,7 @@ def main() -> int:
     ap.add_argument(
         "--bundle",
         type=Path,
-        default=OUT_DIR / "a7c_probe9.bin",
+        default=OUT_DIR / "a7c_daily_14.bin",
         help="Optional ZVLOOK01 .bin bundle whose slot names populate A7CLookPick.mod",
     )
     args = ap.parse_args()
