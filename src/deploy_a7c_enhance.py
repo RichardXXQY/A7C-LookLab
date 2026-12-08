@@ -184,6 +184,8 @@ def main() -> int:
             preload_res = run_sh(camera.dev, "preload", "busybox cat /etc/ld.so.preload 2>/dev/null || echo __ABSENT__")
             setting_res = run_sh(camera.dev, "setting_ls", "busybox ls -la /setting/a7c_enhance 2>/dev/null || echo __ABSENT__")
             bootlog_res = run_sh(camera.dev, "boot_log", "busybox cat /tmp_bt/a7c_boot.log 2>/dev/null || echo __ABSENT__")
+            guardlog_res = run_sh(camera.dev, "guard_log", "busybox cat /tmp_bt/a7c_guard.log 2>/dev/null || echo __ABSENT__")
+            df_res = run_sh(camera.dev, "df_setting", "busybox df -k /setting")
 
             pids = [p for p in im_res["output"].split() if p.isdigit()]
             tmp_bt_rw = bool(re.search(r"\s/tmp_bt\s+tmpfs\s+rw[, ]", mounts["output"]))
@@ -197,6 +199,8 @@ def main() -> int:
                 "ld_so_preload": preload_txt,
                 "setting_dir": setting_res["output"].strip(),
                 "boot_log": bootlog_res["output"].strip(),
+                "guard_log": guardlog_res["output"].strip(),
+                "df_setting": df_res["output"].strip(),
             }
 
             if args.mode == "check":

@@ -27,12 +27,22 @@
 #define A7C_STAGE_MLV2      "/tmp_bt/mlv2"
 #define A7C_STAGE_MODS      "/tmp_bt/mods"
 #define A7C_BOOT_LOG        "/tmp_bt/a7c_boot.log"
+#define A7C_GUARD_LOG       "/tmp_bt/a7c_guard.log"
 
 #define A7C_O_APPEND        02000L
 #define A7C_NR_FORK         2L
 #define A7C_NR_EXECVE       11L
+#define A7C_NR_DUP2         63L
 #define A7C_NR_WAIT4        114L
+#define A7C_NR_NANOSLEEP    162L
 #define A7C_NR_EXIT         1L
+
+static void sleep_ms(uint32_t ms) {
+    struct { long sec; long nsec; } ts;
+    ts.sec = (long)(ms / 1000u);
+    ts.nsec = (long)((ms % 1000u) * 1000000u);
+    a7c_sc2(A7C_NR_NANOSLEEP, (long)&ts, 0L);
+}
 
 static uint8_t g_file_buf[65536];
 
@@ -138,14 +148,17 @@ static void guard_write_strikes(uint32_t strikes) {
                       (const uint8_t *)&g, sizeof(g));
 }
 
-static int run_mlv2_guard_install(void) {
-    if (a7c_sc2(A7C_NR_ACCESS, (long)A7C_MLV2_GUARD, 1L /* X_OK */) != 0)
-        return 0;
-    if (a7c_sc2(A7C_NR_ACCESS, (long)A7C_MLV2_REQ, 4L /* R_OK */) != 0)
-        return 0;
+static int run_mlv2_guard_once(void) {
     long pid = a7c_sc0(A7C_NR_FORK);
     if (pid < 0) return -1;
     if (pid == 0) {
+        long lfd = a7c_sc3(A7C_NR_OPEN, (long)A7C_GUARD_LOG,
+                           A7C_O_WRONLY | A7C_O_CREAT | A7C_O_TRUNC, 0644);
+        if (lfd >= 0) {
+            a7c_sc2(A7C_NR_DUP2, lfd, 1L);
+            a7c_sc2(A7C_NR_DUP2, lfd, 2L);
+            if (lfd > 2) a7c_sc1(A7C_NR_CLOSE, lfd);
+        }
         const char *argv[4] = { A7C_MLV2_GUARD, "install", A7C_MLV2_REQ, 0 };
         const char *envp[2] = { "PATH=/usr/bin:/bin:/sbin:/usr/sbin", 0 };
         a7c_sc3(A7C_NR_EXECVE, (long)A7C_MLV2_GUARD, (long)argv, (long)envp);
@@ -154,6 +167,20 @@ static int run_mlv2_guard_install(void) {
     int status = 0;
     while (a7c_sc5(A7C_NR_WAIT4, pid, (long)&status, 0, 0, 0) == -4) {}
     return status == 0 ? 0 : -1;
+}
+
+static int run_mlv2_guard_install(void) {
+    if (a7c_sc2(A7C_NR_ACCESS, (long)A7C_MLV2_GUARD, 1L /* X_OK */) != 0)
+        return 0;
+    if (a7c_sc2(A7C_NR_ACCESS, (long)A7C_MLV2_REQ, 4L /* R_OK */) != 0)
+        return 0;
+    /* Try immediately (0 ms delay on WBI resume); retry briefly on cold boot if im.elf is still mapping libs. */
+    for (int attempt = 0; attempt < 20; attempt++) {
+        if (run_mlv2_guard_once() == 0)
+            return 0;
+        sleep_ms(200u);
+    }
+    return -1;
 }
 
 int main(int argc, char **argv) {
@@ -187,14 +214,19 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    /* 2. Single-boot idempotency lock in /tmp_bt (only fails if already created) */
-    long lfd = a7c_sc3(A7C_NR_OPEN, (long)A7C_LOCK_PATH,
-                       A7C_O_WRONLY | A7C_O_CREAT | A7C_O_EXCL, 0600);
-    if (lfd >= 0) {
-        a7c_sc1(A7C_NR_CLOSE, lfd);
-    } else if (lfd == -17 /* -EEXIST */) {
-        log_str("A7C_BOOT=ALREADY_RAN\n");
-        return 0;
+    /* 2. Wait briefly for /tmp_bt on cold boot (0 ms on WBI resume), then acquire single-boot lock */
+    for (int w = 0; w < 30; w++) {
+        long lfd = a7c_sc3(A7C_NR_OPEN, (long)A7C_LOCK_PATH,
+                           A7C_O_WRONLY | A7C_O_CREAT | A7C_O_EXCL, 0600);
+        if (lfd >= 0) {
+            a7c_sc1(A7C_NR_CLOSE, lfd);
+            break;
+        }
+        if (lfd == -17 /* -EEXIST */) {
+            log_str("A7C_BOOT=ALREADY_RAN\n");
+            return 0;
+        }
+        sleep_ms(100u);
     }
 
     /* 3. Anti-bootloop 2-strike boot.guard */
