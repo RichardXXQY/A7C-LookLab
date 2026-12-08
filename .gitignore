@@ -1,0 +1,32 @@
+# Cloned upstream reference repositories
+refs/
+
+# Private camera backups, firmware dumps & logs (NEVER commit!)
+backups/
+fw_extract/
+*_logs/
+*.raw
+*.dump
+
+# Local helper binaries
+tools/*.exe
+
+# Build & toolchain outputs
+build/
+dist/
+out/
+*.o
+*.a
+*.so
+*.bin
+*.img
+*.elf
+*.pyc
+__pycache__/
+.venv/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

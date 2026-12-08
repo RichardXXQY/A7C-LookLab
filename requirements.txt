@@ -1,0 +1,22 @@
+# USB Service Mode (Senser) & Sony-PMCA-RE runtime dependencies
+pyusb>=1.2.1
+libusb-package>=1.0.26; sys_platform == "win32"
+pycryptodomex>=3.20.0
+asn1crypto
+AxmlParserPY==0.0.4
+certifi
+PyYAML
+tlslite-ng
+six
+comtypes; sys_platform == "win32"
+pywin32; sys_platform == "win32"
+pyserial>=3.5
+
+# Offline ARMv7 emulation tests (Tier-1) & freestanding ARM/Thumb cross-compiler
+unicorn>=2.0.1
+ziglang>=0.13.0
+
+# a7c-colorlab perceptual LUT/DCP fitting engine
+numpy>=2.0.0
+scipy>=1.14.0
+pillow>=10.0.0
