@@ -45,7 +45,7 @@ from src.colorlab.bionz_x_model import (  # noqa: E402
     invert_stock_gamma,
     unpack_grid_to_logical,
 )
-from src.colorlab.color_math import delta_e_2000, srgb_to_lab  # noqa: E402
+from src.colorlab.color_math import ciede2000 as delta_e_2000, srgb_to_lab  # noqa: E402
 from src.colorlab.lut_io import inspect_zvlook_bundle  # noqa: E402
 
 
@@ -150,32 +150,43 @@ def calibrate_from_10_frames(frame_paths: list[Path], out_json: Path) -> dict:
     emp_dcb_per_16 = float(np.median(ycc3[mid_y, 1] - ycc1[mid_y, 1]))
     emp_dcr_per_16 = float(np.median(ycc4[mid_y, 2] - ycc1[mid_y, 2]))
 
-    # 3. Fit exact Stock ST effective (3x3 matrix + 8 chroma coef) that maps P1-inverted linear -> Original ST
-    # First get pre-style linear RGB by inverting P1 (using our hardware forward model for P1)
-    # Fit a 3x3 linear matrix + chroma scale mapping f1_p1 -> f0_orig in linear RGB space
+    # 3. Fit refined Stock ST (matrix + coef8 + 12-knot gamma delta on top of true Sony gamma)
+    TRUE_SONY_GAMMA = np.array([
+        15, 30, 47, 63, 80, 97, 113, 129, 145, 160, 174, 188,
+        201, 214, 226, 239, 250, 262, 273, 285, 296, 307, 318, 329,
+        340, 351, 361, 372, 383, 393, 403, 413, 431, 448, 464, 479,
+        493, 506, 518, 531, 542, 554, 565, 577, 588, 599, 609, 620,
+        640, 658, 675, 691, 706, 720, 734, 746, 758, 769, 779, 788,
+        797, 806, 814, 821, 850, 877, 898, 914, 929, 942, 953, 961,
+        972, 982, 989, 996, 1003, 1009, 1016, 1023, 1023, 1023, 1023, 1023,
+        1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023,
+    ], dtype=np.float64)
+
     lin1 = invert_stock_gamma(f1_p1)
-    lin0 = invert_stock_gamma(f0_orig)
+    knots = np.array([0, 4, 10, 18, 28, 38, 48, 58, 68, 76, 84, 95])
+
+    def _build_g(dg: np.ndarray) -> np.ndarray:
+        g = np.clip(TRUE_SONY_GAMMA + np.interp(np.arange(96), knots, dg), 0.0, 1023.0)
+        return np.maximum.accumulate(g)
 
     def _fit_st_residual(params: np.ndarray) -> np.ndarray:
-        mat = params[:9].reshape(3, 3) * 1024.0
+        mat = params[:9].reshape(3, 3)
         coef = params[9:17]
-        # Forward through matrix -> gamma96 -> chroma8 with adjustable chroma_norm
-        lin_m = np.clip(lin1 @ (mat.T / 1024.0), 0.0, 1.0)
-        g = apply_gamma96(lin_m, STOCK_GAMMA96)
+        g96 = _build_g(params[17:])
+        lin_m = np.clip(lin1 @ mat.T, 0.0, 1.0)
+        g = apply_gamma96(lin_m, g96)
         pred = apply_chroma8(g, coef)
         return (pred - f0_orig).ravel()
 
-    x0_st = np.concatenate([
-        np.eye(3).ravel(),
-        np.array([-42.0, -86.0, -42.0, -86.0, est_st_coef_gain, est_st_coef_gain, est_st_coef_gain, est_st_coef_gain]),
-    ])
-    lb_st = np.concatenate([[-2.0] * 9, [-256.0] * 4, [0.0] * 4])
-    ub_st = np.concatenate([[2.5] * 9, [255.0] * 4, [255.0] * 4])
-    res_st = least_squares(_fit_st_residual, x0_st, bounds=(lb_st, ub_st), max_nfev=80)
+    x0_st = np.concatenate([np.eye(3).ravel(), np.array([16.0, -96.0, -20.0, -48.0, 76.0, 105.0, 78.0, 85.0]), np.zeros(len(knots))])
+    lb_st = np.concatenate([[-1.5] * 9, [-256.0] * 4, [0.0] * 4, [-120.0] * len(knots)])
+    ub_st = np.concatenate([[2.0] * 9, [255.0] * 4, [255.0] * 4, [120.0] * len(knots)])
+    res_st = least_squares(_fit_st_residual, x0_st, bounds=(lb_st, ub_st), max_nfev=120)
     st_mat_q10 = np.rint(res_st.x[:9] * 1024.0).astype(int).tolist()
     st_coef8 = np.rint(res_st.x[9:17]).astype(int).tolist()
+    st_gamma96 = np.rint(_build_g(res_st.x[17:])).astype(int).tolist()
     pred_st = apply_chroma8(
-        apply_gamma96(np.clip(lin1 @ (np.array(st_mat_q10).reshape(3, 3).T / 1024.0), 0.0, 1.0), STOCK_GAMMA96),
+        apply_gamma96(np.clip(lin1 @ (np.array(st_mat_q10).reshape(3, 3).T / 1024.0), 0.0, 1.0), np.array(st_gamma96)),
         np.array(st_coef8),
     )
     de_st = delta_e_2000(srgb_to_lab(pred_st), srgb_to_lab(f0_orig))
@@ -238,9 +249,12 @@ def calibrate_from_10_frames(frame_paths: list[Path], out_json: Path) -> dict:
     pred9 = apply_gamma96(lin1, g_ev)
     de_p9 = delta_e_2000(srgb_to_lab(pred9), srgb_to_lab(f9_ev))
 
-    # 6. Validate P6 Coef Gain+ & P7 Coef Shear
-    pred6_raw = apply_chroma8(f1_p1, np.array([-42, -86, -42, -86, 96, 96, 96, 96]))
-    # Compare ratio directly against theoretical 1.5x
+    # 6. Validate P6 Coef Gain+ & P7 Coef Shear directly against our forward model
+    p6_pred = apply_chroma8(f1_p1, np.array([-42, -86, -42, -86, 96, 96, 96, 96]))
+    p7_pred = apply_chroma8(f1_p1, np.array([-10, -86, -42, -86, 64, 64, 64, 64]))
+    de_p6 = delta_e_2000(srgb_to_lab(p6_pred), srgb_to_lab(f6_cgain))
+    de_p7 = delta_e_2000(srgb_to_lab(p7_pred), srgb_to_lab(f7_cshear))
+
     report = {
         "schema": "a7c-fw200-calibration/1",
         "camera": "ILCE-7C FW 2.00 (39119_05.2021111501)",
@@ -249,13 +263,15 @@ def calibrate_from_10_frames(frame_paths: list[Path], out_json: Path) -> dict:
         "empirical_chroma": {
             "p1_coef64_over_orig_st": round(p1_over_orig_chroma, 4),
             "p6_coef96_over_p1_coef64": round(p6_over_p1_chroma, 4),
-            "p6_coef96_over_orig_st": round(p6_over_orig_chroma, 4),
-            "estimated_st_equivalent_coef_gain": round(est_st_coef_gain, 2),
-            "zve10_to_a7c_recommended_gain_scale": round(est_st_coef_gain / 64.0, 4),
+            "p6_model_de00_mean": round(float(de_p6.mean()), 3),
+            "p6_model_de00_p95": round(float(np.percentile(de_p6, 95)), 3),
+            "p7_shear_de00_mean": round(float(de_p7.mean()), 3),
+            "p7_shear_de00_p95": round(float(np.percentile(de_p7, 95)), 3),
         },
         "fitted_stock_st": {
             "matrix_q10": st_mat_q10,
             "coef8": st_coef8,
+            "gamma96": st_gamma96,
             "de00_mean": round(float(de_st.mean()), 3),
             "de00_p95": round(float(np.percentile(de_st, 95)), 3),
         },

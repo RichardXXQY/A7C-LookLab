@@ -57,6 +57,14 @@
     2. **v2→v1 `coef24` 即时转换**：SD 卡 `/ZVC/*.bin` 即使直接放入 `ZV-E10-Custom-LUT` 官方 MIT v2 滤镜包，机内也能自动将居中 `coef24[4..7]` 加 `+128` 正确映射到 α7C v1 驱动。
   - [deploy_a7c_enhance.py](../src/deploy_a7c_enhance.py) 落地 4 模式统一工具（`check` / `ram` / `install-sdboot --confirm-flash` / `uninstall-sdboot`），全文件 `FileControl` 逐字节回读校验，严守不动 WBI (`nflasha5`) 红线。
   - **全部 6 套离线测试套件统一回归 100% PASS**（`test_colorlab` 6/6 + `PerfFix` + `mlv2 Core` 39/39 + `mlv2 Guard` 19/19 + `A7CLook Mods` 9/9 + `a7c_bootd` 7/7）。
-- **[当前阶段] 准备进入真机两阶段最终验收**：
-  - **阶段 A（零 Flash 纯 RAM 试跑）**：`--mode ram`，实机验证 60fps `PerfFix`、`A7C Look` 14 款日常滤镜一键直返、6 轴实时调色与 EVF/拨轮体验；拔电池 100% 复原。
-  - **阶段 B（确认满意后再由用户授权）**：`--mode install-sdboot --confirm-flash`，写入 `/setting/a7c_enhance/`（~150 KiB）+ 36 B `/etc/ld.so.preload`，实测保 WBI ~1 秒瞬启 + 断电换电池后自动恢复上次滤镜 + `/A7C_OFF` 急停验证。
+- **[里程碑] 实机 10 帧三脚架闭环差分硬件标定完成（ILCE-7C FW 2.00 专属色彩模型）**：
+  - 采集 140 色块标定图 10 帧（`DSC07772`–`DSC07781`，零抖动、零过曝、零摩尔纹），经 [calibrate_a7c.py](../src/colorlab/calibrate_a7c.py) 实测验证 α7C 全部 4 级 BIONZ X 硬件管线精度达到**亚 JPEG 量化噪声级别**：
+    - `P5 Grid Ramp3D`（405 节点置换 + 3D 网格）：`ΔE00 mean = 0.558`（`p95 = 1.289`），`dY_per_16 = 0.06275`（严格 `16/255`）
+    - `P6 Coef Gain+`（96 vs 64 线性增益）：实测 `1.490×`（理论 `1.500×`），模型误差 `ΔE00 = 0.576`
+    - `P7 Coef Shear`（色度剪切）：模型误差 `ΔE00 = 0.564`
+    - `P8 Pure Mono`（纯硬件黑白）：实测残余色度 **`0.00000`**（全图 3,320 点最大色度 `0.00000`）
+    - `P9 Gamma EV-0.35`（96 点曲线轴）：模型误差 `ΔE00 = 0.529`
+    - 实测解出 α7C 原厂 `ST` 完整模型并落盘至 [a7c_fw200_calibration.json](a7c_fw200_calibration.json)（`ΔE00 mean = 1.437`，`ST` 逆向回环 `0.070 ΔE00`）。
+  - [refit_daily_a7c.py](../src/colorlab/refit_daily_a7c.py) 基于真实 α7C 硬件模型重拟合 9 款富士/理光/徕卡/柯达滤镜（`ΔE00 = 0.66–1.99`）并保留 5 款索尼原生硬件表，生成 100% MIT、100% α7C 原生标定的 `out/a7c_daily_14.bin`（30,208 B，SHA-256 `573ae839...`），全部 Unicorn 套件 100% PASS。
+- **[当前阶段] 准备进入最终真机验收 & 阶段 B（保 WBI 1 秒瞬启 SD-Boot 固化）**：
+  - 可先纯 RAM 试拍确认 α7C 原生标定版 `Fuji CC / Ricoh GR Pos / Leica M9 / FL3` 实拍色彩，随后执行 `--mode install-sdboot --confirm-flash` 完成最终固化与断电自动恢复验收。
