@@ -136,6 +136,13 @@ def main() -> int:
         default=OUT_DIR / "a7c_daily_14.bin",
         help="Optional ZVLOOK01 .bin bundle whose slot names populate A7CLookPick.mod",
     )
+    ap.add_argument(
+        "--pick-out",
+        type=Path,
+        default=OUT_DIR / "A7CLookPick.mod",
+        help="Output path for the radio look-picker mod",
+    )
+    ap.add_argument("--pick-only", action="store_true", help="Only build the radio picker mod")
     args = ap.parse_args()
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
@@ -171,8 +178,10 @@ def main() -> int:
         cfg_sym="a7clook_pick_cfg",
         bss_size=32,
         radio_names=radio_names,
-        out_path=OUT_DIR / "A7CLookPick.mod",
+        out_path=args.pick_out,
     )
+    if args.pick_only:
+        return 0
 
     # 2. Compile & pack A7CLookTune.mod
     tune_o = BUILD_DIR / "a7c_look_tune.o"

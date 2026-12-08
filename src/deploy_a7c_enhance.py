@@ -94,13 +94,13 @@ def run_sh(dev, tag: str, cmd: str, timeout: float = 45.0) -> dict:
     raise TimeoutError(f"Shell timeout on {tag}")
 
 
-def load_verified_artifacts(bundle_path: Path) -> dict[str, bytes]:
+def load_verified_artifacts(bundle_path: Path, pick_mod_path: Path) -> dict[str, bytes]:
     paths = {
         "mlv2_guard_arm": OUT / "mlv2_a7c_fw200" / "mlv2_guard_arm",
         "mlv2.req": OUT / "mlv2_a7c_fw200" / "mlv2.req",
         "core.bin": OUT / "mlv2_a7c_fw200" / "core.bin",
         "PerfFix_a7c_fw200.mod": OUT / "PerfFix_a7c_fw200.mod",
-        "A7CLookPick.mod": OUT / "A7CLookPick.mod",
+        "A7CLookPick.mod": pick_mod_path,
         "A7CLookTune.mod": OUT / "A7CLookTune.mod",
         "a7c_preload.so": OUT / "boot" / "a7c_preload.so",
         "a7c_bootd_arm": OUT / "boot" / "a7c_bootd_arm",
@@ -136,6 +136,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Deploy / verify / uninstall a7c_Enhance on Sony ILCE-7C FW 2.00")
     ap.add_argument("--mode", choices=["check", "ram", "install-sdboot", "uninstall-sdboot"], required=True)
     ap.add_argument("--bundle", type=Path, default=OUT / "a7c_daily_14.bin")
+    ap.add_argument("--pick-mod", type=Path, default=OUT / "A7CLookPick.mod")
     ap.add_argument("--confirm-flash", action="store_true", help="Required for install-sdboot (writes ~150 KiB to /setting)")
     args = ap.parse_args()
 
@@ -143,7 +144,7 @@ def main() -> int:
         print("Refusing install-sdboot without --confirm-flash. Test --mode ram first!", file=sys.stderr)
         return 2
 
-    blobs = load_verified_artifacts(args.bundle) if args.mode in ("ram", "install-sdboot") else {}
+    blobs = load_verified_artifacts(args.bundle, args.pick_mod) if args.mode in ("ram", "install-sdboot") else {}
     if str(VENDOR_USB_DIR) not in sys.path:
         sys.path.insert(0, str(VENDOR_USB_DIR))
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=r"pmca\..*")
