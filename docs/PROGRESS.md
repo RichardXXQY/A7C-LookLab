@@ -66,5 +66,8 @@
     - `P9 Gamma EV-0.35`（96 点曲线轴）：模型误差 `ΔE00 = 0.529`
     - 实测解出 α7C 原厂 `ST` 完整模型并落盘至 [a7c_fw200_calibration.json](a7c_fw200_calibration.json)（`ΔE00 mean = 1.437`，`ST` 逆向回环 `0.070 ΔE00`）。
   - [refit_daily_a7c.py](../src/colorlab/refit_daily_a7c.py) 基于真实 α7C 硬件模型重拟合 9 款富士/理光/徕卡/柯达滤镜（`ΔE00 = 0.66–1.99`）并保留 5 款索尼原生硬件表，生成 100% MIT、100% α7C 原生标定的 `out/a7c_daily_14.bin`（30,208 B，SHA-256 `573ae839...`），全部 Unicorn 套件 100% PASS。
-- **[当前阶段] 准备进入最终真机验收 & 阶段 B（保 WBI 1 秒瞬启 SD-Boot 固化）**：
-  - 可先纯 RAM 试拍确认 α7C 原生标定版 `Fuji CC / Ricoh GR Pos / Leica M9 / FL3` 实拍色彩，随后执行 `--mode install-sdboot --confirm-flash` 完成最终固化与断电自动恢复验收。
+- **[完成] 阶段 B 实机最终验收全部通过（V1.0 正式落盘交付）**：
+  - 140 色卡复拍闭环验收（`DSC07782`–`DSC07787`）：`FL3` 饱和度恢复通透、`Fuji ClassicChr`（`ΔE00=4.19`，`GrayChroma=0.0089`）、`Ricoh GR Pos`（`ΔE00=4.78`，`GrayChroma=0.0046`）、`Leica M9 Std`（`ΔE00=4.79`，`GrayChroma=0.0086`），全部明度误差 `< 0.04 EV`。
+  - 保 WBI（`nflasha5` 零触碰）SD-Boot 固化安装（`/setting/a7c_enhance/` 共 148 KiB + `/etc/ld.so.preload` 36 B）一次校验通过。
+  - 真机实测开机日志 `A7C_LOOK=RESTORED` / `A7C_BOOT=OK` / `MLV2_RESULT=0 changed=1`；实测保留原厂 ~1 秒 WBI 瞬启，**拔电池彻底断电重启后全自动恢复关机前滤镜（如 `Fuji Acros B&W`）**，第 7 页 `Mods` 自动挂载。
+  - 已知可优化小细节（纯 UI 显示，不影响成像）：开机自动恢复上次滤镜后，首次打开 `Mods → A7C Look` 列表显示默认高亮在 `Original (OFF)`（因 `.mod` 静态头 `default_val=0`），后续可在 `a7c_bootd_arm` 暂存 `/tmp_bt/mods/A7CLookPick.mod` 时顺手在内存中同步 `default_val` + `AUTO_ON` 实现菜单标签与当前滤镜 100% 对齐。
