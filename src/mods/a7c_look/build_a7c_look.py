@@ -81,7 +81,7 @@ def pack_radio_smod_v2(
             SUBMENU_MAGIC,
             len(chunks),
             0,  # bss_cfg_off = 0
-            SUBMENU_FLAG_RADIO | SUBMENU_FLAG_AUTO_CLOSE,
+            SUBMENU_FLAG_RADIO,  # Keep focus in Look list (avoid Sony Tab-1 jump); half-press shutter shoots immediately
             syms[cfg_sym],
         )
     )

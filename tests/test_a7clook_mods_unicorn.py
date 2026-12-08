@@ -339,7 +339,7 @@ def main() -> int:
     pick = parse_smod_v2((OUT / "A7CLookPick.mod").read_bytes())
     tune = parse_smod_v2((OUT / "A7CLookTune.mod").read_bytes())
 
-    assert pick["smnu_flags"] == 3, f"Expected RADIO|AUTO_CLOSE (3), got {pick['smnu_flags']}"
+    assert pick["smnu_flags"] == 1, f"Expected SUBMENU_FLAG_RADIO (1), got {pick['smnu_flags']}"
     assert tune["smnu_flags"] == 0 and tune["smnu_items"] == 8
     print("PASS SMOD v2 & SMNU checksums verified for A7CLookPick.mod (15 radio) & A7CLookTune.mod")
 

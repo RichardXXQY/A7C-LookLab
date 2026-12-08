@@ -63,27 +63,21 @@ def parse_mit_bundle_to_v1_slots(raw: bytes) -> dict[str, LookSlot]:
 
         if ver == 2 and all(c == 0 for c in v1_coef):
             c24_base = list(struct.unpack_from("<8h", rec, 2152))
-            coef8 = [
-                _clamp(c24_base[0], -256, 255),
-                _clamp(c24_base[1], -256, 255),
-                _clamp(c24_base[2], -256, 255),
-                _clamp(c24_base[3], -256, 255),
-                _clamp(c24_base[4] + 128, 0, 255),
-                _clamp(c24_base[5] + 128, 0, 255),
-                _clamp(c24_base[6] + 128, 0, 255),
-                _clamp(c24_base[7] + 128, 0, 255),
-            ]
+            shear = [_clamp(c24_base[k] - 32, -256, 255) for k in range(4)]
+            raw_gains = [_clamp(c24_base[k] + 128, 0, 255) for k in range(4, 8)]
+            gmean = sum(raw_gains) / 4.0
+            # ZV-E10-calibrated v2 looks render ~0.67x saturated on ILCE-7C v1 chroma stage;
+            # keep exact 0 for monochrome (Acros), apply 1.48x for standard fits and 1.20x for high-gain fits.
+            scale = 1.0 if gmean < 1.0 else (1.48 if gmean < 90.0 else 1.20)
+            gains = [_clamp(int(round(g * scale)), 0, 235) for g in raw_gains]
+            coef8 = shear + gains
         else:
-            coef8 = [
-                _clamp(v1_coef[0], -256, 255),
-                _clamp(v1_coef[1], -256, 255),
-                _clamp(v1_coef[2], -256, 255),
-                _clamp(v1_coef[3], -256, 255),
-                _clamp(v1_coef[4], 0, 255),
-                _clamp(v1_coef[5], 0, 255),
-                _clamp(v1_coef[6], 0, 255),
-                _clamp(v1_coef[7], 0, 255),
-            ]
+            shear = [_clamp(v1_coef[k], -256, 255) for k in range(4)]
+            raw_gains = [_clamp(v1_coef[k], 0, 255) for k in range(4, 8)]
+            # Gentle +18% chroma recovery for FL3 on ILCE-7C (matrix det=0.40)
+            scale = 1.18 if name == "FL3" else 1.0
+            gains = [_clamp(int(round(g * scale)), 0, 235) for g in raw_gains]
+            coef8 = shear + gains
 
         slots[name] = LookSlot(
             look_id=look_id,

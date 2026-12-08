@@ -381,17 +381,27 @@ static inline void a7c_bundle_decode_slot(const uint8_t *rec, uint32_t stride,
             if (pkt->coef[i] != 0) { all_zero = 0; break; }
         }
         if (all_zero) {
+            int gsum = 0;
+            int raw_g[4];
             for (int i = 0; i < 4; i++) {
-                int v = (int)(int16_t)a7c_rd16(rec + 2152u + (uint32_t)i * 2u);
+                int v = (int)(int16_t)a7c_rd16(rec + 2152u + (uint32_t)i * 2u) - 32;
                 if (v < -256) v = -256;
                 if (v > 255) v = 255;
                 pkt->coef[i] = (int16_t)v;
             }
-            for (int i = 4; i < 8; i++) {
-                int v = (int)(int16_t)a7c_rd16(rec + 2152u + (uint32_t)i * 2u) + 128;
+            for (int i = 0; i < 4; i++) {
+                int v = (int)(int16_t)a7c_rd16(rec + 2152u + (uint32_t)(i + 4) * 2u) + 128;
                 if (v < 0) v = 0;
                 if (v > 255) v = 255;
-                pkt->coef[i] = (int16_t)v;
+                raw_g[i] = v;
+                gsum += v;
+            }
+            /* Compensate ZV-E10 (~0.67x) -> ILCE-7C chroma response (0 stays exact B&W, Q7 scale). */
+            int q7 = (gsum > 0 && gsum < 360) ? 189 : (gsum >= 360 ? 154 : 128);
+            for (int i = 0; i < 4; i++) {
+                int v = (raw_g[i] * q7 + 64) >> 7;
+                if (v > 235) v = 235;
+                pkt->coef[i + 4] = (int16_t)v;
             }
         }
     }
