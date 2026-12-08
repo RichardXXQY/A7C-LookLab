@@ -11,8 +11,8 @@
 | **Phase 0：调研与全量只读备份** | ✅ 已完成 | 100% | 7 个参考/上游仓深度审计；α7C FW 2.00 双遍验真 1.86 GiB eMMC 备份 + 11 个 FW 系统库离线提取；纯 RAM `beta` 与 `v0.3` 实拍 A/B 验收 |
 | **Step 1：WBI 唤醒链离线摸底** | ✅ 已完成 | 100% | [step1_boot_chain_audit.md](step1_boot_chain_audit.md) — 实证保留 WBI 时唯一自动 `execve()` 为蓝牙 `startBTCore.sh`，已锁定「保 WBI 1s 瞬启 + 蓝牙触发 + <1s 点火后加载」 |
 | **Step 2：`a7c-colorlab` 色彩引擎** | ✅ 已完成 | 100% | `src/colorlab/`（全 MIT）+ [test_colorlab.py](../tests/test_colorlab.py) **6/6 PASS**；实证 α7C `av-cam.bin + 0x926922` 405 节点置换表；ΔE00 较旧打包器降低 **21×–36×**；生成 `out/a7c_probe9.bin` |
-| **Step 3：开源 `mlv2` + 60fps `PerfFix` + `MenuTouchFull`** | 🔄 进行中 | 85% | **已全部本机编通并通过 Unicorn 仿真**：MIT `mlv2`（`core.bin` / `mlv2.req` / `mlv2_guard_arm`，Core 39/39 + Guard 19/19 全 PASS）+ 60fps `PerfFix_a7c_fw200.mod`（全 PASS）；剩余：`MenuTouchFull` 9 处待核位点（可选） |
-| **Step 4：旗舰 `A7CLook.mod` + 极速 SD-Boot** | ⏳ 待开始 | 0% | 整合 Step 1–3 成果（记忆上次滤镜 + 实体键/EVF + SD `/dev/mmca10p1` + `SIGSTOP` 极速挂载） |
+| **Step 3：开源 `mlv2` + 60fps `PerfFix` + `MenuTouchFull`** | ✅ 主干完成 | 85% | **全部核心依赖已本机编通并通过 Unicorn 仿真**：MIT `mlv2`（Core 39/39 + Guard 19/19 全 PASS）+ 60fps `PerfFix_a7c_fw200.mod`（全 PASS）；`MenuTouchFull` 为完全独立的附加插件，后续随时可补 |
+| **Step 4：旗舰 `A7CLook` + 极速 SD-Boot** | ✅ 离线验收完成 | 100% | **全套 MIT 开源编通并通过 Unicorn 仿真**：`A7CLookPick.mod`（1,692 B，单选一键直返取景）+ `A7CLookTune.mod`（6,624 B，6 轴实时微调 + 零挂载只读 FAT32/exFAT `/ZVC/` 热导入）+ `a7c_preload.so`（2,036 B，零 libc 挂钩 `bsa_server`）+ `a7c_bootd_arm`（12,016 B，自动恢复上次滤镜 + `boot.guard` + `/A7C_OFF`） |
 
 ---
 
@@ -41,6 +41,16 @@
   - [build_mlv2_a7c.py](../src/mods/mlv2_a7c/build_mlv2_a7c.py) 使用 `ziglang 0.17.1`（Cortex-A5、禁 NEON、`+no-movt`、`MLV2_FLUSH_CPU_MASK=0x3`）在 Windows 原生编通 `out/mlv2_a7c_fw200/`：`core.bin`（20,208 B）、`mlv2.req`（1,512 B）、静态 ARMv7 musl `mlv2_guard_arm`（59,832 B）及 3 个回归测试 `.mod`。
   - **Core 仿真 100% PASS**（`test_mlv2_a7c_unicorn.py`，`RESULT PASS 0`）：覆盖真实 α7C FW 2.00 `viewUnified2.so` + `libObj.so` 的 `set_root`/7 标签页、行绘制、`TestMod`/`ActionTest`/`SubmenuTest` 启停、事件推送、`sd-disabled` 安全回退与坏哈希拒载。
   - **[捕获并处理小意外 #3]**：`zig/musl` 静态编译的 `mlv2_guard_arm` 在 `fread()` 里调用 `SYS_readv`（145）而非 glibc 的 `SYS_read`（3），导致上游 Unicorn 守卫测试脚本漏拦 145 号系统调用。新增轻量 MIT 适配测试 [test_mlv2_a7c_guard_unicorn.py](../tests/test_mlv2_a7c_guard_unicorn.py)（不修改 `refs/`，将 `readv` 逐段转发到上游 `read` 桩）后，**Guard 仿真 100% PASS**（`RESULT PASS 0`，验证全部 23 处 shim 重定位、双写保护、单字节篡改拒写、ZV-E10 跨机身拒写、槽位占用拒写与损坏包拒写）。
-- **[检查点] 下次会话无缝续接点**：
-  1. （可选收尾 Step 3）核验 `ilce7c-fw200-8260.json` 中 9 处待确认 `MTF.*` 偏移并编通 `MenuTouchFull_a7c_fw200.mod`（或先直接推进 Step 4）。
-  2. （核心 Step 4）基于 MIT `a7c-colorlab` + `mlv2` + `SendAttachEvent (0x008b8c2c)` 开发旗舰 `A7CLook.mod`（记忆上次滤镜、实体拨轮/EVF 盲操、SD `/ZVC/*.bin` 读入）+ `<1 秒` 极速 SD-Boot 触发壳（`SIGSTOP` 冻结 + `boot.guard` + `A7C_OFF` 急停开关）。
+- **[里程碑] Step 4（100% 离线验收）：全套 MIT 开源 `A7CLook` 双插件 + 极速 SD-Boot 守卫编通并通过全量 Unicorn 仿真**：
+  - **共享基础设施**：[a7c_zvc_abi.h](../src/mods/a7c_look/a7c_zvc_abi.h)（零 libc 原始 ARM EABI 系统调用、`zvc_fl4.ko` `0x7E57–0x7E5E` 协议、`ZVLOOK01` v1/v2 校验与 CRC32、32 B 原子持久化 `state.bin`）+ [a7c_sd_ro.h](../src/mods/a7c_look/a7c_sd_ro.h)（零 `mount()` 纯只读 FAT32/exFAT 块设备解析器，彻底规避与索尼 RTOS 写卡冲突）。
+  - **原生 EVF/实体拨轮双插件**（[build_a7c_look.py](../src/mods/a7c_look/build_a7c_look.py)）：
+    - `out/A7CLookPick.mod`（1,692 B，SMOD v2 `RADIO | AUTO_CLOSE`）：支持原生方向键/前后拨轮/EVF 盲操，一键切滤镜并自动关闭菜单直返取景，同步落盘 `state.bin`。
+    - `out/A7CLookTune.mod`（6,624 B，SMOD v2 8 行子菜单）：支持强度/对比度/饱和度/高光/阴影/褪色实时 6 轴微调、零挂载 FAT32/exFAT `/ZVC/*.bin` 热导入与一键复位。
+    - **[捕获并修复意外点 #4]**：Clang/LLVM `-fpie` 对 `extern uint8_t __smod_bss[]` 生成了 `.got` 重定位导致 Unicorn 报 `UC_ERR_READ_UNMAPPED`；通过显式 `__attribute__((visibility("hidden")))` + `-fdirect-access-external-data` 彻底消除 `.got`，[test_a7clook_mods_unicorn.py](../tests/test_a7clook_mods_unicorn.py) **7/7 PASS**。
+  - **保 WBI 1 秒瞬启的极速 SD-Boot 套件**（[build_a7c_boot.py](../src/boot/build_a7c_boot.py)）：
+    - `out/boot/a7c_preload.so`（2,036 B，零 `libc.so` 依赖）：仅在 `/usr/bin/bsa_server` 时双 `fork` 异步拉起，不阻塞 WBI 瞬启。
+    - `out/boot/a7c_bootd_arm`（12,016 B，静态 ARMv7 Cortex-A5 musl，禁 NEON）：通过 [test_a7c_bootd_unicorn.py](../tests/test_a7c_bootd_unicorn.py) **6/6 真实开机与容错场景全 PASS**（正常开机自动 `init_module` + 9 槽包加载 + 自动恢复上次滤镜/6 轴 + 暂存 `mlv2` 与 3 插件 + 清零 `boot.guard`；SD `/A7C_OFF` 急停；2 次失败 `boot.guard` 自动熔断；Flash `disable` 开关；单次开机防重入锁；损坏 `looks.bin` CRC32 拒载）。
+- **[检查点] 下一步可选动作（进入统一真机验收前）**：
+  1. 编写一键部署/卸载脚本（先提供**零 Flash 纯 RAM 试跑模式**，再提供带全量校验与一键回滚的 **SD-Boot 安装/卸载模式**）；
+  2. （可选）补齐 `MenuTouchFull` 9 处待核位点，实现全菜单触控；
+  3. 用 `a7c-colorlab` 打包你想要的日常主力滤镜包（如索尼 FL/FL3、富士 CC/NC、理光 GR 正片/高对比黑白），连机进行最终统一验收。
