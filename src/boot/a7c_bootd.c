@@ -131,6 +131,73 @@ static int copy_file(const char *src, const char *dst) {
     return 0;
 }
 
+static uint32_t fnv1a_32(const uint8_t *buf, uint32_t len) {
+    uint32_t h = 0x811C9DC5u;
+    for (uint32_t i = 0; i < len; i++) {
+        h ^= buf[i];
+        h *= 0x01000193u;
+    }
+    return h;
+}
+
+static void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+/* Copy A7CLookPick.mod to /tmp_bt/mods/ and, if a look was restored on boot,
+ * patch ONLY the RAM copy's SMNU default_val + SMOD_V2_FLAG_AUTO_ON so mlv2 UI
+ * immediately shows the active look name ("ON") and allows 1-click return to Original. */
+static int stage_look_pick_mod(const char *src, const char *dst, uint8_t active_slot) {
+    int sz = read_entire_file(src, g_file_buf, sizeof(g_file_buf));
+    if (sz <= 0) return -2;
+    uint32_t ulen = (uint32_t)sz;
+    if (active_slot > 0u && ulen >= 68u + 16u &&
+        a7c_rd32(g_file_buf + 0u) == 0x444F4D53u && /* "SMOD" */
+        a7c_rd32(g_file_buf + 4u) == 2u) {
+        uint32_t flags = a7c_rd32(g_file_buf + 8u);
+        uint32_t code_sz = a7c_rd32(g_file_buf + 44u);
+        uint32_t hook_cnt = a7c_rd32(g_file_buf + 64u);
+        uint32_t smnu_off = 68u + hook_cnt * 40u + code_sz;
+        if ((flags & 32u) && smnu_off + 16u <= ulen &&
+            a7c_rd32(g_file_buf + smnu_off) == 0x554E4D53u) { /* "SMNU" */
+            uint8_t item_cnt = g_file_buf[smnu_off + 4u];
+            uint16_t smnu_flags = a7c_rd16(g_file_buf + smnu_off + 6u);
+            uint32_t body_len = 12u + (uint32_t)item_cnt * 136u;
+            if ((smnu_flags & 1u) && item_cnt >= 1u && smnu_off + body_len + 4u <= ulen) {
+                uint32_t radio_cnt = 0u;
+                for (uint32_t i = 0; i < item_cnt; i++) {
+                    const uint8_t *it = g_file_buf + smnu_off + 12u + i * 136u;
+                    if (it[2] == 0u) radio_cnt += it[0];
+                }
+                if (active_slot < radio_cnt) {
+                    wr32(g_file_buf + 8u, flags | 8u); /* SMOD_V2_FLAG_AUTO_ON */
+                    g_file_buf[smnu_off + 12u + 1u] = active_slot;
+                    uint32_t h = fnv1a_32(g_file_buf + smnu_off, body_len);
+                    wr32(g_file_buf + smnu_off + body_len, h);
+                }
+            }
+        }
+    }
+    long fd = a7c_sc3(A7C_NR_OPEN, (long)dst,
+                      A7C_O_WRONLY | A7C_O_CREAT | A7C_O_TRUNC, 0644);
+    if (fd < 0) return (int)fd;
+    uint32_t sent = 0;
+    while (sent < ulen) {
+        long n = a7c_sc3(A7C_NR_WRITE, fd, (long)(g_file_buf + sent), (long)(ulen - sent));
+        if (n == -4) continue;
+        if (n <= 0) {
+            a7c_sc1(A7C_NR_CLOSE, fd);
+            return -5;
+        }
+        sent += (uint32_t)n;
+    }
+    a7c_sc1(A7C_NR_CLOSE, fd);
+    return 0;
+}
+
 static uint32_t guard_read_strikes(void) {
     A7cBootGuard g;
     int sz = read_entire_file(A7C_GUARD_PATH, (uint8_t *)&g, sizeof(g));
@@ -257,6 +324,7 @@ int main(int argc, char **argv) {
     }
 
     /* 6. Upload ZVLOOK01 bundle & immediately restore last active look + 6-axis */
+    uint8_t restored_slot = 0u;
     if (zvc_ready) {
         A7cEnhanceState st;
         a7c_state_load(A7C_STATE_PATH, &st);
@@ -293,6 +361,7 @@ int main(int argc, char **argv) {
                 st.bundle_crc32 = crc;
                 st.catalog_count = cnt;
                 uint32_t apply_slot = st.enabled ? (uint32_t)st.active_slot : 0u;
+                restored_slot = (uint8_t)apply_slot;
                 a7c_zvc_apply(apply_slot, adj);
                 a7c_state_save(A7C_STATE_TMP_PATH, A7C_STATE_PATH, &st);
                 log_str("A7C_LOOK=RESTORED\n");
@@ -307,7 +376,7 @@ int main(int argc, char **argv) {
     a7c_sc2(A7C_NR_MKDIR, (long)A7C_STAGE_MODS, 0700);
     copy_file(A7C_CORE_SRC, A7C_STAGE_MLV2 "/core.bin");
     copy_file(A7C_STATE_DIR "/PerfFix_a7c_fw200.mod", A7C_STAGE_MODS "/PerfFix_a7c_fw200.mod");
-    copy_file(A7C_STATE_DIR "/A7CLookPick.mod", A7C_STAGE_MODS "/A7CLookPick.mod");
+    stage_look_pick_mod(A7C_STATE_DIR "/A7CLookPick.mod", A7C_STAGE_MODS "/A7CLookPick.mod", restored_slot);
     copy_file(A7C_STATE_DIR "/A7CLookTune.mod", A7C_STAGE_MODS "/A7CLookTune.mod");
     run_mlv2_guard_install();
 

@@ -134,17 +134,17 @@ def upload_verified(camera, dest: str, data: bytes, allowed_prefix: str) -> dict
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deploy / verify / uninstall a7c_Enhance on Sony ILCE-7C FW 2.00")
-    ap.add_argument("--mode", choices=["check", "ram", "install-sdboot", "uninstall-sdboot"], required=True)
+    ap.add_argument("--mode", choices=["check", "ram", "install-sdboot", "update-bootd", "uninstall-sdboot"], required=True)
     ap.add_argument("--bundle", type=Path, default=OUT / "a7c_daily_14.bin")
     ap.add_argument("--pick-mod", type=Path, default=OUT / "A7CLookPick.mod")
-    ap.add_argument("--confirm-flash", action="store_true", help="Required for install-sdboot (writes ~150 KiB to /setting)")
+    ap.add_argument("--confirm-flash", action="store_true", help="Required for install-sdboot/update-bootd")
     args = ap.parse_args()
 
-    if args.mode == "install-sdboot" and not args.confirm_flash:
-        print("Refusing install-sdboot without --confirm-flash. Test --mode ram first!", file=sys.stderr)
+    if args.mode in ("install-sdboot", "update-bootd") and not args.confirm_flash:
+        print(f"Refusing {args.mode} without --confirm-flash.", file=sys.stderr)
         return 2
 
-    blobs = load_verified_artifacts(args.bundle, args.pick_mod) if args.mode in ("ram", "install-sdboot") else {}
+    blobs = load_verified_artifacts(args.bundle, args.pick_mod) if args.mode in ("ram", "install-sdboot", "update-bootd") else {}
     if str(VENDOR_USB_DIR) not in sys.path:
         sys.path.insert(0, str(VENDOR_USB_DIR))
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=r"pmca\..*")
@@ -315,6 +315,22 @@ def main() -> int:
                 run_sh(camera.dev, "sync_final", "sync")
                 record["completed"] = True
                 print("[PASS] WBI-preserving SD-Boot installed! WBI (nflasha5) untouched. Reboot & verify!", flush=True)
+                return
+
+            if args.mode == "update-bootd":
+                print("[a7c_enhance] Updating /setting/a7c_enhance/a7c_bootd_arm only (preload & looks untouched):", flush=True)
+                record["uploads"] = [
+                    upload_verified(camera, "/setting/a7c_enhance/a7c_bootd_arm", blobs["a7c_bootd_arm"], "/setting/a7c_enhance/")
+                ]
+                ch = run_sh(
+                    camera.dev,
+                    "chmod_bootd",
+                    "busybox chmod 755 /setting/a7c_enhance/a7c_bootd_arm; busybox rm -f /setting/a7c_enhance/boot.guard; sync",
+                )
+                if ch["exit_code"] != 0:
+                    raise RuntimeError(f"chmod/sync failed: {ch}")
+                record["completed"] = True
+                print("[PASS] a7c_bootd_arm updated & synced! Unplug, pull battery >=30s, reboot & check Mods menu!", flush=True)
                 return
 
             if args.mode == "uninstall-sdboot":

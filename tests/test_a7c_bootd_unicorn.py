@@ -25,7 +25,7 @@ from unicorn import arm_const as A
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_a7clook_mods_unicorn import build_synthetic_fat32, unpack_adjust  # noqa: E402
+from test_a7clook_mods_unicorn import build_synthetic_fat32, parse_smod_v2, unpack_adjust  # noqa: E402
 
 
 def make_state_bytes(slot: int, enabled: int, c=0, s=0, h=0, sh=0, f=0, st=10, crc=0, cnt=9) -> bytes:
@@ -268,13 +268,14 @@ def main() -> int:
     print(f"PASS a7c_preload.so verified ({len(preload)} B, zero libc, targets /usr/bin/bsa_server)")
 
     probe_bytes = (OUT / "a7c_probe9.bin").read_bytes()
+    real_pick_mod = (OUT / "A7CLookPick.mod").read_bytes()
     base_files = {
         "/setting/a7c_enhance/zvc_fl4.ko": b"\x7fELF" + b"\x00" * 128,
         "/setting/a7c_enhance/looks.bin": probe_bytes,
         "/setting/a7c_enhance/state.bin": make_state_bytes(slot=4, enabled=1, c=5, st=8),
         "/setting/a7c_enhance/core.bin": b"MLCR_DUMMY",
         "/setting/a7c_enhance/PerfFix_a7c_fw200.mod": b"SMOD_PF",
-        "/setting/a7c_enhance/A7CLookPick.mod": b"SMOD_PK",
+        "/setting/a7c_enhance/A7CLookPick.mod": real_pick_mod,
         "/setting/a7c_enhance/A7CLookTune.mod": b"SMOD_TN",
         "/setting/a7c_enhance/mlv2_guard_arm": b"\x7fELF",
         "/setting/a7c_enhance/mlv2.req": b"MH2Q",
@@ -291,6 +292,9 @@ def main() -> int:
     assert res["fork_calls"] == 1
     assert "/tmp_bt/mlv2/core.bin" in res["vfs"]
     assert "/tmp_bt/mods/A7CLookPick.mod" in res["vfs"]
+    staged_pick = parse_smod_v2(bytes(res["vfs"]["/tmp_bt/mods/A7CLookPick.mod"]))
+    assert (staged_pick["flags"] & 8) == 8, f"Expected SMOD_V2_FLAG_AUTO_ON set, got {staged_pick['flags']}"
+    assert staged_pick["smnu_raw"][13] == 4, f"Expected SMNU default_val==4, got {staged_pick['smnu_raw'][13]}"
     assert "/tmp_bt/mods/A7CLookTune.mod" in res["vfs"]
     assert "/tmp_bt/mods/PerfFix_a7c_fw200.mod" in res["vfs"]
     assert struct.unpack_from("<II", res["vfs"]["/setting/a7c_enhance/boot.guard"], 0) == (0x47433741, 0)
