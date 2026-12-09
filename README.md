@@ -56,14 +56,50 @@ python src/colorlab/convert_lut_pack.py my_luts/ --out out/03_my.bin
 python src/colorlab/render_pack_preview.py photo.ARW --packs out/03_my.bin
 ```
 
-### 2. 编译机内 ARMv7 插件与实机部署（可选前置依赖）
+### 2. 完整实机部署教程（Step-by-Step Deployment Guide）
 
-本项目严守 Clean-Room MIT 红线，**不包含**第三方仓库与相机专有二进制。如需重新编译机内 `.mod` / `a7c_bootd` 或向真机刷入，请按需将以下上游项目放在本地忽略目录 `refs/`：
-- **USB 通信**：`refs/sony-pmca-re`（[ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)）
-- **菜单框架构建**：`refs/Sony-Mod-Loader`（MIT）+ `ziglang`（ARMv7 Cortex-A5 交叉编译）
-- **内核色彩驱动**：用户需自备适用于 `ILCE-7C FW 2.00` 的 `zvc_fl4.ko`（放至 `out/zvc_fl4.ko` 或按 `deploy_a7c_enhance.py` 路径提示配置）
+本项目严守 Clean-Room MIT 红线，**不包含**第三方仓库与相机专有二进制。如需自行编译机内 ARMv7 插件并部署到 **Sony α7C 一代（`ILCE-7C`, FW `2.00`）**，请按以下步骤操作：
 
-详细红线与部署命令见 👉 **[当前基线手册 (v1.2)](docs/current_baseline.md)** 与 **[LUT 转换与预演手册](docs/lut_conversion_workflow.md)**。
+#### 前置环境与依赖准备
+- **本地 `refs/` 外部开源依赖**（放入本地 `.gitignore` 忽略目录 `refs/`）：
+  - `refs/sony-pmca-re`（[ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)，USB 通信）
+  - `refs/Sony-Mod-Loader`（MIT，构建 `mlv2` 菜单框架与打包 `.mod`）
+  - 交叉编译工具：`ziglang`（编译 ARMv7 Cortex-A5 无 NEON 目标）
+  - 内核色彩驱动：自备适用于 `ILCE-7C FW 2.00` 的 `zvc_fl4.ko`（放至 `out/zvc_fl4.ko`）
+- **Windows USB 驱动**：首次连接相机前，先用 `Zadig` 将相机 USB 接口替换为 `libusb-win32` 驱动（操作完毕后可在设备管理器卸载还原）。
+
+#### 机身端必做设置（极易遗漏！）
+1. **必须开启蓝牙**：相机菜单 `网络 → 蓝牙设置 → 蓝牙功能 = 开`（**无需配对手机**，只需保持开关为“开”）。
+   > **原因**：本项目死守原厂 WBI（~1 秒瞬启），借助索尼蓝牙守护进程 `bsa_server` 作为唯一零侵入自启触发点；**如果关闭蓝牙，开机将不会拉起 `a7c_bootd` 与第 7 页 `Mods`**。
+2. **USB 连接模式**：设为 **`大容量存储 (Mass Storage)`**（刷机期间保持电量充足，建议 > 50%）。
+3. **日常直出拍摄设定**：`图片配置文件 (PP) = 关`、`创意风格 = 标准 ST (0/0/0)`、`DRO 动态范围优化 = 关`（避免双重叠加反差；白平衡在前级正常生效）。
+
+#### 5 步标准部署流程
+
+```powershell
+# Step 1：只读体检 & 全量 eMMC 备份（首次必做，妥善保存 backups/）
+python src/deploy_a7c_enhance.py --mode check
+python src/a7c_backup.py
+
+# Step 2：准备 SD 卡滤镜包（exFAT 64GB/128GB 卡必须使用 8.3 短文件名！）
+# 在 SD 卡根目录建 /ZVC/，放入如 01_daily.bin、02_hncs.bin（每包 ≤ 14 款，最多 13 包）
+
+# Step 3：纯 RAM 零风险试跑（0 字节写机身 Flash，拔电池即复原，强烈建议先跑）
+python src/deploy_a7c_enhance.py --mode ram
+
+# Step 4：确认无误后，固化安装保 WBI 瞬启 SD-Boot
+python src/deploy_a7c_enhance.py --mode install-sdboot --confirm-flash
+
+# （后续仅升级插件或守护进程，不动 looks.bin 与 ld.so.preload）
+python src/deploy_a7c_enhance.py --mode update-bootd --confirm-flash
+```
+
+- **Step 5（刷完冷启 & 首次切包）**：
+  1. 终端显示全部回读校验 `OK` 后，**拔掉 USB 线并取出电池 ≥ 30 秒**彻底冷启；
+  2. 确认相机 **蓝牙功能 = 开**，开机约 1 秒即进入取景并自动挂载第 7 页 **`Mods`**；
+  3. 进 `Mods → A7C Look Pack` 点一次 **`Scan /ZVC List`** 刷出 SD 卡真实包名，选包后切到 **`A7C Look`** 即可直接盲操切换滤镜。
+
+详细硬件原理与更多命令见 👉 **[当前基线手册 (v1.2)](docs/current_baseline.md)** 与 **[LUT 转换与预演手册](docs/lut_conversion_workflow.md)**。
 
 ---
 
