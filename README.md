@@ -1,10 +1,10 @@
-# a7c_Enhance
+# A7C-LookLab
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Camera](https://img.shields.io/badge/Camera-Sony%20ILCE--7C%20FW%202.00-black.svg)](docs/current_baseline.md)
 [![Calibration](https://img.shields.io/badge/ISP%20Calibration-0.23--0.55%20%CE%94E00-brightgreen.svg)](docs/a7c_fw200_calibration.json)
 
-**Sony α7C 一代（`ILCE-7C`, FW 2.00）全开源 MIT 硬件级色彩直出、60fps 菜单加速、实机完整 ISP/CMOS 标定与保 WBI 瞬启 SD-Boot 增强套件。**
+**Sony α7C 一代（`ILCE-7C`, FW 2.00）全开源 MIT 硬件级色彩直出、实机完整 ISP/CMOS 标定与离线 LUT/RAW 色彩实验室（底层机身增强套件代号：`a7c_Enhance`）。**
 
 > **English TL;DR**: Clean-room MIT enhancement suite for **Sony α7C (`ILCE-7C`, FW 2.00)** featuring:
 > - **Zero-latency in-camera hardware color looks** (untouched 14-bit ARW, preserves factory ~1s WBI instant-on boot);
@@ -13,7 +13,7 @@
 > - **Standalone `.cube`/`.dcp` → `.bin` converter with 6 hardware safety gates** + **single-`.ARW` offline look previewer**.  
 > Contributions & cross-camera ports welcome — see [CONTRIBUTING.md](CONTRIBUTING.md)!
 
-![a7c_Enhance v1.2 Hardware Look Showcase](docs/assets/showcase_looks.jpg)
+![A7C-LookLab v1.2 Hardware Look Showcase](docs/assets/showcase_looks.jpg)
 
 ---
 
