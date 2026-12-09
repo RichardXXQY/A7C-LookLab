@@ -332,15 +332,12 @@ def main() -> int:
     for idx, (src_name, menu_label) in enumerate(DAILY_SELECTION, 1):
         lid, rec = by_name[src_name]
         v1_c = list(struct.unpack_from("<8h", rec, 132))
-        if any(v != 0 for v in v1_c):
-            # Native Sony hardware Creative Look (FL/FL2/FL3/IN/PT): already in Sony hardware register space
+        if src_name in ("FL", "PT") and any(v != 0 for v in v1_c):
+            # Keep restrained native Sony hardware tables for FL/PT (avoids ZV-E10 model magenta overshoot)
             flags = struct.unpack_from("<I", rec, 100)[0]
             mat = list(struct.unpack_from("<9h", rec, 112))
             g96 = list(struct.unpack_from("<96I", rec, 148))
             grid_u32 = list(struct.unpack_from("<405I", rec, 532))
-            # Gentle +15% chroma lift on FL3 for ILCE-7C while preserving native FL/FL2/IN/PT fidelity
-            if src_name == "FL3":
-                v1_c = v1_c[:4] + [min(235, int(round(v * 1.15))) for v in v1_c[4:]]
             slot = LookSlot(lid, menu_label, mat, v1_c, g96, grid_u32, grid_enabled=bool(flags & 1))
             out_slots.append(slot)
             print(
