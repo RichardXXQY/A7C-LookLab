@@ -80,7 +80,27 @@ python src/colorlab/render_pack_preview.py photo.ARW --packs out/03_my.bin
 
 ---
 
+## ⚠️ 刷机风险提示与救砖恢复指南（Safety & Unbrick Guide）
+
+> **重要声明**：涉及相机 Flash 写入与内核驱动加载的操作均存在固有硬件风险。**本项目仅适配 Sony α7C 一代（`ILCE-7C`, 固件 `FW 2.00`）**，严禁跨机型或跨固件版本强行刷入！
+
+### 刷机前必读 4 条铁律
+1. **先备份再操作**：首次操作前务必先执行只读全量备份（`src/a7c_backup.py`）并妥善保存 `backups/`。
+2. **先纯 RAM 试跑，再固化 SD-Boot**：建议先用 `--mode ram`（0 字节写机身 Flash，拔电池即恢复出厂）验证稳定，再执行 `--mode install-sdboot --confirm-flash`。
+3. **死守分区红线**：本项目绝不修改 WBI（`nflasha5`）、`/usr`、`/system`、`/`、内核或 Bootloader，仅写入 `/setting/a7c_enhance/` 与 `/etc/ld.so.preload`（36 B）。
+4. **刷完必须冷启**：刷入/热更完成后，务必**拔掉 USB 线并取出电池 ≥ 30 秒**再开机，防止停留在 USB 工程模式导致黑屏假死。
+
+### 三层救砖 / 恢复方案（从轻到重）
+
+| 层级 | 适用现象 | 恢复步骤（实测有效） |
+| :--- | :--- | :--- |
+| **L1：物理急停（免连电脑，5 秒恢复）** | 开机黑屏、画面偏色异常、菜单卡死或想临时纯原厂拍摄 | 1. 拔电池彻底关机，取出 SD 卡插电脑；<br>2. 在 **SD 卡根目录新建一个名为 `A7C_OFF` 的空文件**（无扩展名）；<br>3. 插回相机开机：`a7c_bootd_arm` 会立刻跳过所有驱动与插件加载，相机 **100% 原厂状态开机**。 |
+| **L2：自动熔断保护（无需人工干预）** | 连续两次开机启动未完成 | `a7c_bootd_arm` 内置 `boot.guard` 看门狗，连续 **2 次**未成功写通 `OK` 后，第 3 次开机自动熔断跳过加载并回退原厂，防止无限重启。 |
+| **L3：一键彻底卸载回出厂** | 想彻底清除所有机身改动 | 相机连 USB 进入工程模式后执行：<br>`python src/deploy_a7c_enhance.py --mode uninstall-sdboot --confirm-flash`<br>自动移除 `/etc/ld.so.preload` 与 `/setting/a7c_enhance/`，**拔线拔电池 ≥ 30 秒**即恢复 100% 出厂状态。 |
+
+---
+
 ## License & Disclaimer
 
 - 本仓库全部原创代码与文档以 **[MIT License](LICENSE)** 开源。
-- 涉及相机固件、内存补丁与 SD-Boot 的操作均存在固有硬件风险，请务必先做全量只读备份并在理解所有安全红线后自行承担风险操作。
+- 涉及相机固件、内存补丁与 SD-Boot 的操作均存在固有硬件风险，请在充分理解上述风险与恢复机制后自行承担风险操作。
