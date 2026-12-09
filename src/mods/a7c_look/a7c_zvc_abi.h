@@ -39,10 +39,10 @@
 #define A7C_GUARD_PATH      A7C_STATE_DIR "/boot.guard"
 #endif
 #ifndef A7C_SD_DEV_PART
-#define A7C_SD_DEV_PART     "/dev/mmca10p1"
+#define A7C_SD_DEV_PART     "/dev/mmca1"
 #endif
 #ifndef A7C_SD_DEV_RAW
-#define A7C_SD_DEV_RAW      "/dev/mmca10"
+#define A7C_SD_DEV_RAW      "/dev/mmca"
 #endif
 
 /* ---- ARM EABI raw syscalls (freestanding safe for both SMOD v2 and static tools) ---- */
@@ -100,6 +100,8 @@ static inline long a7c_sc5(long n, long a, long b, long c, long d, long e) {
 #define A7C_O_CREAT         0100L
 #define A7C_O_EXCL          0200L
 #define A7C_O_TRUNC         01000L
+#define A7C_O_NONBLOCK      04000L
+#define A7C_O_LARGEFILE     0400000L /* ARM Linux 3.0.27: required for >= 2 GiB SD block devices */
 
 /* ---- zvc_fl4.ko pseudo-FD control plane ---- */
 #define ZVC_FD_SEL              0x7E57u

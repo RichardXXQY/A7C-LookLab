@@ -101,6 +101,7 @@ def load_verified_artifacts(bundle_path: Path, pick_mod_path: Path) -> dict[str,
         "core.bin": OUT / "mlv2_a7c_fw200" / "core.bin",
         "PerfFix_a7c_fw200.mod": OUT / "PerfFix_a7c_fw200.mod",
         "A7CLookPick.mod": pick_mod_path,
+        "A7CLookPack.mod": OUT / "A7CLookPack.mod",
         "A7CLookTune.mod": OUT / "A7CLookTune.mod",
         "a7c_preload.so": OUT / "boot" / "a7c_preload.so",
         "a7c_bootd_arm": OUT / "boot" / "a7c_bootd_arm",
@@ -228,12 +229,13 @@ def main() -> int:
                     ("/tmp_bt/mlv2/core.bin", blobs["core.bin"]),
                     ("/tmp_bt/mods/PerfFix_a7c_fw200.mod", blobs["PerfFix_a7c_fw200.mod"]),
                     ("/tmp_bt/mods/A7CLookPick.mod", blobs["A7CLookPick.mod"]),
+                    ("/tmp_bt/mods/A7CLookPack.mod", blobs["A7CLookPack.mod"]),
                     ("/tmp_bt/mods/A7CLookTune.mod", blobs["A7CLookTune.mod"]),
                     ("/tmp_bt/a7c_bootd_arm", blobs["a7c_bootd_arm"]),
                     ("/tmp_bt/a7c_daily_14.bin", blobs["looks.bin"]),
                     ("/tmp_bt/zvc_fl4.ko", blobs["zvc_fl4.ko"]),
                 ]
-                print("[a7c_enhance] Uploading 9 payloads strictly into /tmp_bt (0 B flash writes):", flush=True)
+                print("[a7c_enhance] Uploading 10 payloads strictly into /tmp_bt (0 B flash writes):", flush=True)
                 record["uploads"] = [upload_verified(camera, d, b, "/tmp_bt/") for d, b in ram_plan]
 
                 ch = run_sh(camera.dev, "chmod_ram", "busybox chmod 700 /tmp_bt/mlv2_guard_arm /tmp_bt/a7c_bootd_arm")
@@ -293,6 +295,7 @@ def main() -> int:
                     ("/setting/a7c_enhance/core.bin", blobs["core.bin"]),
                     ("/setting/a7c_enhance/PerfFix_a7c_fw200.mod", blobs["PerfFix_a7c_fw200.mod"]),
                     ("/setting/a7c_enhance/A7CLookPick.mod", blobs["A7CLookPick.mod"]),
+                    ("/setting/a7c_enhance/A7CLookPack.mod", blobs["A7CLookPack.mod"]),
                     ("/setting/a7c_enhance/A7CLookTune.mod", blobs["A7CLookTune.mod"]),
                     ("/setting/a7c_enhance/looks.bin", blobs["looks.bin"]),
                     ("/setting/a7c_enhance/zvc_fl4.ko", blobs["zvc_fl4.ko"]),
@@ -318,9 +321,11 @@ def main() -> int:
                 return
 
             if args.mode == "update-bootd":
-                print("[a7c_enhance] Updating /setting/a7c_enhance/a7c_bootd_arm only (preload & looks untouched):", flush=True)
+                print("[a7c_enhance] Updating a7c_bootd_arm + A7CLookPack.mod + A7CLookTune.mod (preload & looks untouched):", flush=True)
                 record["uploads"] = [
-                    upload_verified(camera, "/setting/a7c_enhance/a7c_bootd_arm", blobs["a7c_bootd_arm"], "/setting/a7c_enhance/")
+                    upload_verified(camera, "/setting/a7c_enhance/a7c_bootd_arm", blobs["a7c_bootd_arm"], "/setting/a7c_enhance/"),
+                    upload_verified(camera, "/setting/a7c_enhance/A7CLookPack.mod", blobs["A7CLookPack.mod"], "/setting/a7c_enhance/"),
+                    upload_verified(camera, "/setting/a7c_enhance/A7CLookTune.mod", blobs["A7CLookTune.mod"], "/setting/a7c_enhance/"),
                 ]
                 ch = run_sh(
                     camera.dev,
@@ -330,7 +335,7 @@ def main() -> int:
                 if ch["exit_code"] != 0:
                     raise RuntimeError(f"chmod/sync failed: {ch}")
                 record["completed"] = True
-                print("[PASS] a7c_bootd_arm updated & synced! Unplug, pull battery >=30s, reboot & check Mods menu!", flush=True)
+                print("[PASS] a7c_bootd_arm + A7CLookPack.mod + A7CLookTune.mod updated & synced! Unplug, pull battery >=30s, reboot & check Mods menu!", flush=True)
                 return
 
             if args.mode == "uninstall-sdboot":

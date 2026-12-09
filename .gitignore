@@ -1,12 +1,14 @@
 # Cloned upstream reference repositories
 refs/
 
-# Private camera backups, firmware dumps & logs (NEVER commit!)
+# Private camera backups, firmware dumps, raw test photos & logs (NEVER commit!)
 backups/
 fw_extract/
 *_logs/
 *.raw
 *.dump
+*.ARW
+*.arw
 
 # Local helper binaries
 tools/*.exe

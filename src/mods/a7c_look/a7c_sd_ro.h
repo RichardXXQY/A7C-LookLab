@@ -28,19 +28,35 @@ typedef struct {
     uint32_t cluster_count;
 } A7cSdVol;
 
+/* Strictly 512-byte sector-aligned block reader (compatible with Sony mmca block driver). */
 static inline long a7c_sd_pread(long fd, void *buf, uint32_t len, uint64_t off) {
-    uint64_t res = 0;
-    long sr = a7c_sc5(A7C_NR_LLSEEK, fd, (long)(off >> 32), (long)(off & 0xFFFFFFFFu),
-                      (long)&res, 0L /* SEEK_SET */);
-    if (sr < 0) return sr;
-    uint32_t got = 0;
-    while (got < len) {
-        long n = a7c_sc3(A7C_NR_READ, fd, (long)((uint8_t *)buf + got), (long)(len - got));
-        if (n == -4) continue;
-        if (n <= 0) return n < 0 ? n : (long)got;
-        got += (uint32_t)n;
+    uint8_t sec[512];
+    uint8_t *dst = (uint8_t *)buf;
+    uint32_t rem = len;
+    uint64_t cur = off;
+    while (rem > 0u) {
+        uint64_t sec_off = cur & ~511ull;
+        uint32_t in_sec = (uint32_t)(cur & 511ull);
+        uint32_t take = 512u - in_sec;
+        if (take > rem) take = rem;
+
+        uint64_t res = 0;
+        long sr = a7c_sc5(A7C_NR_LLSEEK, fd, (long)(sec_off >> 32), (long)(sec_off & 0xFFFFFFFFu),
+                          (long)&res, 0L /* SEEK_SET */);
+        if (sr < 0) return sr;
+        uint32_t got = 0;
+        while (got < 512u) {
+            long n = a7c_sc3(A7C_NR_READ, fd, (long)(sec + got), (long)(512u - got));
+            if (n == -4) continue;
+            if (n <= 0) return n < 0 ? n : -5;
+            got += (uint32_t)n;
+        }
+        a7c_memcpy(dst, sec + in_sec, take);
+        dst += take;
+        cur += take;
+        rem -= take;
     }
-    return (long)got;
+    return (long)len;
 }
 
 static inline uint8_t a7c_upcase(uint8_t c) {
@@ -111,35 +127,25 @@ static inline int a7c_sd_parse_vbr(A7cSdVol *v, uint64_t part_off) {
     return 0;
 }
 
-static inline int a7c_sd_open(A7cSdVol *v, const char *dev_part, const char *dev_raw) {
-    a7c_memset(v, 0, sizeof(*v));
-    v->fd = -1;
-    long fd = a7c_sc3(A7C_NR_OPEN, (long)dev_part, A7C_O_RDONLY, 0);
-    if (fd >= 0) {
-        v->fd = fd;
-        if (a7c_sd_parse_vbr(v, 0ull)) return 1;
-        a7c_sc1(A7C_NR_CLOSE, fd);
-        v->fd = -1;
-    }
-    if (!dev_raw) return 0;
-    fd = a7c_sc3(A7C_NR_OPEN, (long)dev_raw, A7C_O_RDONLY, 0);
+static inline int a7c_sd_try_part_node(A7cSdVol *v, const char *path) {
+    if (!path) return 0;
+    long fd = a7c_sc3(A7C_NR_OPEN, (long)path, A7C_O_RDONLY | A7C_O_LARGEFILE | A7C_O_NONBLOCK, 0);
     if (fd < 0) return 0;
     v->fd = fd;
     if (a7c_sd_parse_vbr(v, 0ull)) return 1;
-    /* Parse MBR partition table (up to 4 primary partitions) */
-    uint8_t mbr[512];
-    if (a7c_sd_pread(fd, mbr, 512u, 0ull) == 512L && mbr[510] == 0x55u && mbr[511] == 0xAAu) {
-        for (int p = 0; p < 4; p++) {
-            const uint8_t *pe = mbr + 446 + p * 16;
-            uint8_t ptype = pe[4];
-            uint32_t lba = a7c_rd32(pe + 8);
-            if (ptype != 0u && lba > 0u) {
-                if (a7c_sd_parse_vbr(v, (uint64_t)lba * 512ull)) return 1;
-            }
-        }
-    }
     a7c_sc1(A7C_NR_CLOSE, fd);
     v->fd = -1;
+    return 0;
+}
+
+static inline int a7c_sd_open(A7cSdVol *v, const char *dev_part, const char *dev_raw) {
+    (void)dev_raw;
+    a7c_memset(v, 0, sizeof(*v));
+    v->fd = -1;
+    /* Sony BIONZ X real partition nodes only: /dev/mmca1 (250:11) and /dev/mmcb1 (250:31).
+     * Never open whole-disk /dev/mmca (250:10): triggers mmc_hwip_system_off I/O error on ILCE-7C. */
+    if (a7c_sd_try_part_node(v, dev_part)) return 1;
+    if (a7c_sd_try_part_node(v, "/dev/mmcb1")) return 1;
     return 0;
 }
 

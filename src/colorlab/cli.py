@@ -8,6 +8,11 @@ import json
 import sys
 from pathlib import Path
 
+from .calibrated_fitter import (
+    fit_look_calibrated,
+    load_a7c_calibration,
+    make_source_evaluator,
+)
 from .color_math import COLOR_SPACES
 from .fitter import fit_target_look
 from .lut_io import (
@@ -22,6 +27,7 @@ from .probe_pack import build_probe9_bundle
 
 
 def cmd_fit(args: argparse.Namespace) -> int:
+    calib = load_a7c_calibration(args.calib) if args.calib else None
     slots = []
     report = []
     for idx, spec in enumerate(args.inputs, 1):
@@ -31,33 +37,76 @@ def cmd_fit(args: argparse.Namespace) -> int:
             fpath, name = spec, Path(spec).stem
         p = Path(fpath)
         look_id = f"a7c_{idx:02d}_{p.stem[:20]}"
-        if p.suffix.lower() == ".cube":
-            cube = load_cube(p)
-            eval_fn = lambda rgb, c=cube: eval_cube_in_srgb(
-                c, rgb, in_space=args.in_space, out_space=args.out_space, ev_shift=args.ev_shift
-            )
-        elif p.suffix.lower() == ".dcp":
-            eval_fn = lambda rgb, dp=p: eval_dcp_in_srgb(dp, rgb, ev_shift=args.ev_shift)
-        else:
-            raise SystemExit(f"Unsupported input format: {p}")
 
-        print(f"[fit] {p.name} -> {name!r} (ev_shift={args.ev_shift:+.2f})...", flush=True)
-        res = fit_target_look(eval_fn, look_id=look_id, name=name, joint_polish=not args.fast)
-        slots.append(res.slot)
-        vm = res.val_metrics
-        print(
-            f"      val ΔE00: base={vm.baseline_mean_de00:.2f} -> 3-stage={vm.stage3_mean_de00:.2f} "
-            f"-> 4-stage={vm.stage4_mean_de00:.2f} (p95={vm.stage4_p95_de00:.2f}, mono={vm.monochrome})",
-            flush=True,
-        )
-        entry = {
-            "id": look_id,
-            "name": name,
-            "source": str(p),
-            "val_mean_de00": round(vm.stage4_mean_de00, 3),
-            "val_p95_de00": round(vm.stage4_p95_de00, 3),
-            "monochrome": vm.monochrome,
-        }
+        if calib is not None:
+            eval_fn, eff_ev = make_source_evaluator(
+                p,
+                calib,
+                domain=args.domain,
+                in_space=args.in_space,
+                out_space=args.out_space,
+                ev_shift=args.ev_shift,
+                auto_ev=args.auto_ev,
+            )
+            print(
+                f"[fit:calib] {p.name} -> {name!r} (domain={args.domain}, in={args.in_space}, ev={eff_ev:+.2f})...",
+                flush=True,
+            )
+            cres = fit_look_calibrated(
+                eval_fn,
+                look_id=look_id,
+                name=name,
+                calib=calib,
+                effective_ev_shift=eff_ev,
+                max_nfev=70 if args.fast else 110,
+            )
+            slots.append(cres.slot)
+            print(
+                f"            val ΔE00: mean={cres.val_de00_mean:.2f} p95={cres.val_de00_p95:.2f} "
+                f"grayChroma={cres.gray_max_chroma:.4f} gray50={cres.gray50_luma_pred:.3f} mono={cres.monochrome}",
+                flush=True,
+            )
+            entry = {
+                "id": look_id,
+                "name": name,
+                "source": str(p),
+                "domain": args.domain,
+                "in_space": args.in_space,
+                "effective_ev_shift": eff_ev,
+                "val_mean_de00": round(cres.val_de00_mean, 3),
+                "val_p95_de00": round(cres.val_de00_p95, 3),
+                "gray_max_chroma": round(cres.gray_max_chroma, 4),
+                "gray50_luma_pred": round(cres.gray50_luma_pred, 3),
+                "monochrome": cres.monochrome,
+            }
+        else:
+            if p.suffix.lower() == ".cube":
+                cube = load_cube(p)
+                eval_fn = lambda rgb, c=cube: eval_cube_in_srgb(
+                    c, rgb, in_space=args.in_space, out_space=args.out_space, ev_shift=args.ev_shift
+                )
+            elif p.suffix.lower() == ".dcp":
+                eval_fn = lambda rgb, dp=p: eval_dcp_in_srgb(dp, rgb, ev_shift=args.ev_shift)
+            else:
+                raise SystemExit(f"Unsupported input format: {p}")
+
+            print(f"[fit] {p.name} -> {name!r} (ev_shift={args.ev_shift:+.2f})...", flush=True)
+            res = fit_target_look(eval_fn, look_id=look_id, name=name, joint_polish=not args.fast)
+            slots.append(res.slot)
+            vm = res.val_metrics
+            print(
+                f"      val ΔE00: base={vm.baseline_mean_de00:.2f} -> 3-stage={vm.stage3_mean_de00:.2f} "
+                f"-> 4-stage={vm.stage4_mean_de00:.2f} (p95={vm.stage4_p95_de00:.2f}, mono={vm.monochrome})",
+                flush=True,
+            )
+            entry = {
+                "id": look_id,
+                "name": name,
+                "source": str(p),
+                "val_mean_de00": round(vm.stage4_mean_de00, 3),
+                "val_p95_de00": round(vm.stage4_p95_de00, 3),
+                "monochrome": vm.monochrome,
+            }
         if args.base_dcp and args.dcp_out_dir:
             dcp_out = Path(args.dcp_out_dir) / f"{p.stem}_ILCE7C.dcp"
             export_paired_dcp(Path(args.base_dcp), eval_fn, dcp_out, profile_name=f"a7C {name}")
@@ -99,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     pf.add_argument("--in-space", choices=sorted(COLOR_SPACES.keys()), default="srgb")
     pf.add_argument("--out-space", choices=sorted(COLOR_SPACES.keys()), default="srgb")
     pf.add_argument("--ev-shift", type=float, default=0.0, help="Optional linear EV exposure trim (e.g. -0.35)")
+    pf.add_argument("--calib", default="", help="Optional ILCE-7C calibration JSON (e.g. docs/a7c_fw200_calibration.json)")
+    pf.add_argument("--domain", choices=("display", "pre-gamma"), default="display", help="Input domain when --calib is set")
+    pf.add_argument("--auto-ev", action="store_true", help="Auto-align middle-gray 0.50 -> 0.50 when --calib is set")
     pf.add_argument("--base-dcp", default="", help="Optional ILCE-7C Camera ST .dcp template for paired Lightroom DCP export")
     pf.add_argument("--dcp-out-dir", default="", help="Directory for paired .dcp files")
     pf.add_argument("--fast", action="store_true", help="Skip alternating joint polish")

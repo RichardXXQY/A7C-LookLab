@@ -25,7 +25,7 @@ from unicorn import arm_const as A
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_a7clook_mods_unicorn import build_synthetic_fat32, parse_smod_v2, unpack_adjust  # noqa: E402
+from test_a7clook_mods_unicorn import build_synthetic_exfat, build_synthetic_fat32, parse_smod_v2, unpack_adjust  # noqa: E402
 
 
 def make_state_bytes(slot: int, enabled: int, c=0, s=0, h=0, sh=0, f=0, st=10, crc=0, cnt=9) -> bytes:
@@ -183,6 +183,9 @@ def run_bootd(files: dict[str, bytes], argv: list[str] | None = None, zvc_preloa
             ret(len(chunk))
         elif n == 5:  # open
             path = cstr(r0)
+            if path.startswith("/dev/mmca") and (r1 & 0x20000) == 0:
+                ret(-75)  # -EOVERFLOW on 32-bit Linux 3.0.27 >= 2 GiB SD card without O_LARGEFILE
+                return
             w = (r1 & 3) != 0
             creat = (r1 & 0o100) != 0
             excl = (r1 & 0o200) != 0
@@ -276,10 +279,11 @@ def main() -> int:
         "/setting/a7c_enhance/core.bin": b"MLCR_DUMMY",
         "/setting/a7c_enhance/PerfFix_a7c_fw200.mod": b"SMOD_PF",
         "/setting/a7c_enhance/A7CLookPick.mod": real_pick_mod,
+        "/setting/a7c_enhance/A7CLookPack.mod": b"SMOD_PK",
         "/setting/a7c_enhance/A7CLookTune.mod": b"SMOD_TN",
         "/setting/a7c_enhance/mlv2_guard_arm": b"\x7fELF",
         "/setting/a7c_enhance/mlv2.req": b"MH2Q",
-        "/dev/mmca10p1": build_synthetic_fat32(root_files={}, zvc_files={}),
+        "/dev/mmca1": build_synthetic_fat32(root_files={}, zvc_files={}),
     }
 
     # Scenario 1: Fast boot + auto-restore Look #4 + stage mlv2 + disarm boot.guard
@@ -295,6 +299,7 @@ def main() -> int:
     staged_pick = parse_smod_v2(bytes(res["vfs"]["/tmp_bt/mods/A7CLookPick.mod"]))
     assert (staged_pick["flags"] & 8) == 8, f"Expected SMOD_V2_FLAG_AUTO_ON set, got {staged_pick['flags']}"
     assert staged_pick["smnu_raw"][13] == 4, f"Expected SMNU default_val==4, got {staged_pick['smnu_raw'][13]}"
+    assert "/tmp_bt/mods/A7CLookPack.mod" in res["vfs"]
     assert "/tmp_bt/mods/A7CLookTune.mod" in res["vfs"]
     assert "/tmp_bt/mods/PerfFix_a7c_fw200.mod" in res["vfs"]
     assert struct.unpack_from("<II", res["vfs"]["/setting/a7c_enhance/boot.guard"], 0) == (0x47433741, 0)
@@ -303,7 +308,7 @@ def main() -> int:
 
     # Scenario 2: SD card /A7C_OFF hardware kill-switch
     f2 = dict(base_files)
-    f2["/dev/mmca10p1"] = build_synthetic_fat32(root_files={"A7C_OFF": b""}, zvc_files={})
+    f2["/dev/mmca1"] = build_synthetic_fat32(root_files={"A7C_OFF": b""}, zvc_files={})
     res2 = run_bootd(f2)
     assert res2["exit_code"] == 0 and res2["init_module_calls"] == 0 and not res2["apply_log"]
     assert struct.unpack_from("<II", res2["vfs"]["/setting/a7c_enhance/boot.guard"], 0) == (0x47433741, 0)
@@ -356,6 +361,30 @@ def main() -> int:
     assert "/tmp_bt/a7c_state.bin" in res7["vfs"]
     assert not any(k.startswith("/setting/") for k in res7["vfs"])
     print("PASS Scenario 7: Pure-RAM --load-bundle uploaded 14-look daily bundle with 0 B flash writes")
+
+    # Scenario 8: Cached 4-slot HNCS bundle in /setting/a7c_enhance/looks.bin -> fast boot (0 SD polling!) + dynamic A7CLookPick menu name sync!
+    hncs_path = OUT / "hncs_test.bin"
+    if hncs_path.is_file():
+        hncs_bytes = hncs_path.read_bytes()
+        f8 = dict(base_files)
+        f8["/setting/a7c_enhance/looks.bin"] = hncs_bytes
+        f8["/setting/a7c_enhance/state.bin"] = make_state_bytes(slot=2, enabled=1, c=0, st=10)
+        res8 = run_bootd(f8)
+        assert res8["exit_code"] == 0
+        assert res8["loaded_slots"] == 4 and res8["catalog_count"] == 4
+        assert bytes(res8["vfs"]["/setting/a7c_enhance/looks.bin"]) == hncs_bytes
+        staged8 = parse_smod_v2(bytes(res8["vfs"]["/tmp_bt/mods/A7CLookPick.mod"]))
+        assert staged8["smnu_items"] == 1, f"Expected 1 chunk for 5 radio items, got {staged8['smnu_items']}"
+        assert staged8["smnu_raw"][12] == 5, f"Expected 5 radio opts, got {staged8['smnu_raw'][12]}"
+        assert staged8["smnu_raw"][13] == 2, f"Expected active default_val==2, got {staged8['smnu_raw'][13]}"
+        opts = [
+            staged8["smnu_raw"][12 + 28 + i * 18 : 12 + 28 + (i + 1) * 18].split(b"\x00", 1)[0].decode("ascii")
+            for i in range(5)
+        ]
+        assert opts == ["Original (OFF)", "HNCS Clean", "HNCS X2D2 DCP", "Phocus X2D Std", "Phocus X2D Nat"], (
+            f"Unexpected synced menu names: {opts}"
+        )
+        print(f"PASS Scenario 8: Fast boot loaded cached 4-slot HNCS looks.bin & synced menu names -> {opts}")
 
     print("RESULT PASS 0")
     return 0

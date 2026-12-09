@@ -1,19 +1,22 @@
 /* MIT License - Sony ILCE-7C FW 2.00 Enhancement Stack
  * Fast native static ARMv7 boot daemon (a7c_bootd_arm).
  *
- * Execution sequence (target <200ms look restore, <500ms total):
+ * Execution sequence (target <150ms look restore, <350ms total):
  *   1. Check /setting/a7c_enhance/disable (immediate bypass)
  *   2. Acquire single-boot lock /tmp_bt/a7c_boot.lock (idempotent across WBI)
  *   3. Check & arm 2-strike /setting/a7c_enhance/boot.guard (anti-bootloop)
- *   4. Read-only FAT32/exFAT check on /dev/mmca10p1 for /A7C_OFF kill-switch
+ *   4. Single non-blocking check on /dev/mmca1 for /A7C_OFF kill-switch
  *   5. Load zvc_fl4.ko via SYS_init_module (skipped if already active)
- *   6. Load ZVLOOK01 bundle (/ZVC/ .bin on SD if valid, else cached looks.bin)
- *      and immediately restore last active look + 6-axis adjust from state.bin
- *   7. Stage mlv2 core.bin + MIT mods into /tmp_bt and invoke mlv2_guard_arm
+ *   6. Load cached ZVLOOK01 bundle (/setting/a7c_enhance/looks.bin, updated
+ *      during Live View by A7CLookTune.mod via Sony's libInfraFsys.so) and
+ *      immediately restore last active look + 6-axis adjust from state.bin
+ *   7. Stage mlv2 core.bin + MIT mods into /tmp_bt (syncing A7CLookPick.mod
+ *      SMNU look names from the active bundle) and invoke mlv2_guard_arm
  *   8. Clear boot.guard strikes -> 0 and exit cleanly (0% background footprint)
  */
 #include <stdint.h>
 #include "../mods/a7c_look/a7c_sd_ro.h"
+#include "../mods/a7c_look/a7c_pick_sync.h"
 
 #define A7C_GUARD_MAGIC     0x47433741u /* "A7CG" */
 #define A7C_GUARD_MAX       2u
@@ -45,6 +48,8 @@ static void sleep_ms(uint32_t ms) {
 }
 
 static uint8_t g_file_buf[65536];
+static char    g_look_names[14][18];
+static uint32_t g_look_name_count = 0u;
 
 typedef struct {
     uint32_t magic;
@@ -131,71 +136,11 @@ static int copy_file(const char *src, const char *dst) {
     return 0;
 }
 
-static uint32_t fnv1a_32(const uint8_t *buf, uint32_t len) {
-    uint32_t h = 0x811C9DC5u;
-    for (uint32_t i = 0; i < len; i++) {
-        h ^= buf[i];
-        h *= 0x01000193u;
-    }
-    return h;
-}
-
-static void wr32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v & 0xFFu);
-    p[1] = (uint8_t)((v >> 8) & 0xFFu);
-    p[2] = (uint8_t)((v >> 16) & 0xFFu);
-    p[3] = (uint8_t)((v >> 24) & 0xFFu);
-}
-
-/* Copy A7CLookPick.mod to /tmp_bt/mods/ and, if a look was restored on boot,
- * patch ONLY the RAM copy's SMNU default_val + SMOD_V2_FLAG_AUTO_ON so mlv2 UI
- * immediately shows the active look name ("ON") and allows 1-click return to Original. */
 static int stage_look_pick_mod(const char *src, const char *dst, uint8_t active_slot) {
-    int sz = read_entire_file(src, g_file_buf, sizeof(g_file_buf));
-    if (sz <= 0) return -2;
-    uint32_t ulen = (uint32_t)sz;
-    if (active_slot > 0u && ulen >= 68u + 16u &&
-        a7c_rd32(g_file_buf + 0u) == 0x444F4D53u && /* "SMOD" */
-        a7c_rd32(g_file_buf + 4u) == 2u) {
-        uint32_t flags = a7c_rd32(g_file_buf + 8u);
-        uint32_t code_sz = a7c_rd32(g_file_buf + 44u);
-        uint32_t hook_cnt = a7c_rd32(g_file_buf + 64u);
-        uint32_t smnu_off = 68u + hook_cnt * 40u + code_sz;
-        if ((flags & 32u) && smnu_off + 16u <= ulen &&
-            a7c_rd32(g_file_buf + smnu_off) == 0x554E4D53u) { /* "SMNU" */
-            uint8_t item_cnt = g_file_buf[smnu_off + 4u];
-            uint16_t smnu_flags = a7c_rd16(g_file_buf + smnu_off + 6u);
-            uint32_t body_len = 12u + (uint32_t)item_cnt * 136u;
-            if ((smnu_flags & 1u) && item_cnt >= 1u && smnu_off + body_len + 4u <= ulen) {
-                uint32_t radio_cnt = 0u;
-                for (uint32_t i = 0; i < item_cnt; i++) {
-                    const uint8_t *it = g_file_buf + smnu_off + 12u + i * 136u;
-                    if (it[2] == 0u) radio_cnt += it[0];
-                }
-                if (active_slot < radio_cnt) {
-                    wr32(g_file_buf + 8u, flags | 8u); /* SMOD_V2_FLAG_AUTO_ON */
-                    g_file_buf[smnu_off + 12u + 1u] = active_slot;
-                    uint32_t h = fnv1a_32(g_file_buf + smnu_off, body_len);
-                    wr32(g_file_buf + smnu_off + body_len, h);
-                }
-            }
-        }
-    }
-    long fd = a7c_sc3(A7C_NR_OPEN, (long)dst,
-                      A7C_O_WRONLY | A7C_O_CREAT | A7C_O_TRUNC, 0644);
-    if (fd < 0) return (int)fd;
-    uint32_t sent = 0;
-    while (sent < ulen) {
-        long n = a7c_sc3(A7C_NR_WRITE, fd, (long)(g_file_buf + sent), (long)(ulen - sent));
-        if (n == -4) continue;
-        if (n <= 0) {
-            a7c_sc1(A7C_NR_CLOSE, fd);
-            return -5;
-        }
-        sent += (uint32_t)n;
-    }
-    a7c_sc1(A7C_NR_CLOSE, fd);
-    return 0;
+    return a7c_sync_look_pick_mod(src, 0 /* direct write on fresh /tmp_bt */, dst,
+                                  g_look_names, g_look_name_count,
+                                  active_slot, 1 /* set_auto_on */,
+                                  g_file_buf, sizeof(g_file_buf));
 }
 
 static uint32_t guard_read_strikes(void) {
@@ -323,21 +268,15 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* 6. Upload ZVLOOK01 bundle & immediately restore last active look + 6-axis */
+    /* 6. Upload cached ZVLOOK01 bundle & immediately restore last active look + 6-axis.
+     *    (Live SD /ZVC/ .bin switching is owned by A7CLookTune.mod via Sony's libInfraFsys.so,
+     *     which atomically caches the chosen pack to /setting/a7c_enhance/looks.bin.) */
     uint8_t restored_slot = 0u;
     if (zvc_ready) {
         A7cEnhanceState st;
         a7c_state_load(A7C_STATE_PATH, &st);
 
-        int bsz = a7c_sd_read_first_zvc(A7C_SD_DEV_PART, A7C_SD_DEV_RAW,
-                                        g_file_buf, sizeof(g_file_buf));
-        int from_sd = 0;
-        if (bsz > 0 && a7c_bundle_validate(g_file_buf, (uint32_t)bsz, 0, 0, 0) == 0) {
-            from_sd = 1;
-        } else {
-            bsz = read_entire_file(A7C_LOOKS_PATH, g_file_buf, sizeof(g_file_buf));
-        }
-
+        int bsz = read_entire_file(A7C_LOOKS_PATH, g_file_buf, sizeof(g_file_buf));
         if (bsz > 0) {
             uint32_t cnt = 0, crc = 0;
             A7cLookAdjust adj = {
@@ -350,10 +289,7 @@ int main(int argc, char **argv) {
                                             0 /* cold load */, 0u,
                                             st.active_slot, adj, &cnt, &crc);
             if (urc == 0) {
-                if (from_sd && crc != st.bundle_crc32) {
-                    write_file_atomic(A7C_STATE_DIR "/looks.tmp", A7C_LOOKS_PATH,
-                                      g_file_buf, (uint32_t)bsz);
-                }
+                g_look_name_count = a7c_extract_bundle_look_names(g_file_buf, (uint32_t)bsz, g_look_names);
                 if (st.active_slot > cnt) {
                     st.active_slot = 0u;
                     st.enabled = 0u;
@@ -371,12 +307,13 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* 7. Stage MIT mlv2 core + mods into /tmp_bt and invoke mlv2_guard_arm */
+    /* 7. Stage MIT mlv2 core + 4 mods into /tmp_bt and invoke mlv2_guard_arm */
     a7c_sc2(A7C_NR_MKDIR, (long)A7C_STAGE_MLV2, 0700);
     a7c_sc2(A7C_NR_MKDIR, (long)A7C_STAGE_MODS, 0700);
     copy_file(A7C_CORE_SRC, A7C_STAGE_MLV2 "/core.bin");
     copy_file(A7C_STATE_DIR "/PerfFix_a7c_fw200.mod", A7C_STAGE_MODS "/PerfFix_a7c_fw200.mod");
     stage_look_pick_mod(A7C_STATE_DIR "/A7CLookPick.mod", A7C_STAGE_MODS "/A7CLookPick.mod", restored_slot);
+    copy_file(A7C_STATE_DIR "/A7CLookPack.mod", A7C_STAGE_MODS "/A7CLookPack.mod");
     copy_file(A7C_STATE_DIR "/A7CLookTune.mod", A7C_STAGE_MODS "/A7CLookTune.mod");
     run_mlv2_guard_install();
 

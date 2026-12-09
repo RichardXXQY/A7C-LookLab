@@ -13,21 +13,25 @@ import json
 from pathlib import Path
 import numpy as np
 
-# Stock 96-point 10-bit ST gamma table (BIONZ X)
+# Stock 96-point 10-bit ST gamma table (BIONZ X hardware curve on 9-segment axis)
 STOCK_GAMMA96 = np.array(
     [
-        0, 6, 13, 19, 26, 32, 38, 45, 51, 58, 64, 70, 77, 83, 90, 96,
-        102, 108, 114, 121, 127, 133, 139, 145, 151, 157, 163, 169, 175, 181, 187, 193,
-        198, 210, 221, 232, 243, 253, 263, 273, 282, 291, 300, 309, 317, 326, 334, 342,
-        349, 365, 380, 395, 409, 423, 437, 450, 463, 475, 488, 500, 512, 524, 535, 547,
-        558, 579, 600, 620, 639, 657, 675, 691, 707, 723, 738, 753, 767, 781, 794, 807,
-        819, 842, 864, 885, 905, 924, 941, 956, 970, 982, 993, 1002, 1010, 1016, 1020, 1023,
+        15, 30, 47, 63, 80, 97, 113, 129, 145, 160, 174, 188,
+        201, 214, 226, 239, 250, 262, 273, 285, 296, 307, 318, 329,
+        340, 351, 361, 372, 383, 393, 403, 413, 431, 448, 464, 479,
+        493, 506, 518, 531, 542, 554, 565, 577, 588, 599, 609, 620,
+        640, 658, 675, 691, 706, 720, 734, 746, 758, 769, 779, 788,
+        797, 806, 814, 821, 850, 877, 898, 914, 929, 942, 953, 961,
+        972, 982, 989, 996, 1003, 1009, 1016, 1023, 1023, 1023, 1023, 1023,
+        1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023, 1023,
     ],
     dtype=np.float64,
 )
 
-# Exact BT.601 neutral identity for Sony 8-term (R-G, B-G) chroma stage
-CHROMA_IDENTITY = np.array([-42, -86, -42, -86, 64, 64, 64, 64], dtype=np.int16)
+# Exact BT.601 neutral identity for ILCE-7C FW 2.00 clockwise 8-term chroma stage:
+#   coef[0,2] = rg -> Cb shear (-86/256 ≈ -0.3359), coef[1,3] = bg -> Cr shear (-42/256 ≈ -0.1641)
+#   coef[4..7] = (Cr+, Cb-, Cr-, Cb+) gains (64/128 = 0.50)
+CHROMA_IDENTITY = np.array([-86, -42, -86, -42, 64, 64, 64, 64], dtype=np.int16)
 
 # Calibrated nonlinear Cb/Cr companding parameters for BIONZ X 5x9x9 color grid
 CHROMA_COMPAND_A = np.array([0.2601, 0.2539], dtype=np.float64)
@@ -46,38 +50,58 @@ M_YCBCR_TO_RGB = np.linalg.inv(M_RGB_TO_YCBCR)
 
 
 def build_gamma96_axis() -> np.ndarray:
-    """Build normalized [0, 1] 96-point piecewise-linear input abscissae."""
+    """Build exact Sony BIONZ X 96-point hardware abscissae from 9 segment exponents (2,2,3,4,4,4,4,3,3).
+
+    Empirically verified on ILCE-7C FW 2.00 via P04_GamAxis (-0.5 EV): 0.411 dE00.
+    """
+    starts = (0, 32, 64, 128, 256, 512, 1024, 2048, 4096)
+    widths = (32, 32, 64, 128, 256, 512, 1024, 2048, 4096)
     exps = (2, 2, 3, 4, 4, 4, 4, 3, 3)
-    # 9 segments of step 2^e over 95 intervals (16,16,16,16,16,15 or uniform 16-knot groups)
-    # BIONZ X EC gamma uses 6 groups of 16 knots with doubling steps: 1,1,2,4,8,16 -> total 31*16+15*16...
-    # Compute exact abscissae from 16-knot segments matching STOCK_GAMMA96 slope breaks at indices 16,32,48,64,80:
-    xs = [0.0]
-    steps = [1.0, 1.0, 2.0, 4.0, 8.0, 16.0]
-    for i in range(1, 96):
-        seg = min((i - 1) // 16, 5)
-        xs.append(xs[-1] + steps[seg])
-    arr = np.asarray(xs, dtype=np.float64)
-    return arr / arr[-1]
+    codes = [
+        min(8191, s + (w >> e) * k) * 256
+        for s, w, e in zip(starts, widths, exps)
+        for k in range(1, (1 << e) + 1)
+    ]
+    return np.asarray(codes, dtype=np.float64) / (128.0 * 16383.0)
 
 
 GAMMA96_AXIS = build_gamma96_axis()
 
 
+A7C_GRID_PERM_405 = (
+      0,  75,   1,  76,   2,  77,   3,  78,   4, 135, 195, 136, 196, 137, 197,
+    138, 198, 139,   5,  79,   6,  80,   7,  81,   8,  82,   9, 140, 199, 141,
+    200, 142, 201, 143, 202, 144,  10,  83,  11,  84,  12,  85,  13,  86,  14,
+    145, 203, 146, 204, 147, 205, 148, 206, 149,  15,  87,  16,  88,  17,  89,
+     18,  90,  19, 150, 207, 151, 208, 152, 209, 153, 210, 154,  20,  91,  21,
+     92,  22,  93,  23,  94,  24, 243, 293, 244, 294, 245, 295, 246, 296, 247,
+    333, 373, 334, 374, 335, 375, 336, 376, 337, 248, 297, 249, 298, 250, 299,
+    251, 300, 252, 338, 377, 339, 378, 340, 379, 341, 380, 342, 253, 301, 254,
+    302, 255, 303, 256, 304, 257, 343, 381, 344, 382, 345, 383, 346, 384, 347,
+    258, 305, 259, 306, 260, 307, 261, 308, 262, 348, 385, 349, 386, 350, 387,
+    351, 388, 352, 263, 309, 264, 310, 265, 311, 266, 312, 267,  25,  95,  26,
+     96,  27,  97,  28,  98,  29, 155, 211, 156, 212, 157, 213, 158, 214, 159,
+     30,  99,  31, 100,  32, 101,  33, 102,  34, 160, 215, 161, 216, 162, 217,
+    163, 218, 164,  35, 103,  36, 104,  37, 105,  38, 106,  39, 165, 219, 166,
+    220, 167, 221, 168, 222, 169,  40, 107,  41, 108,  42, 109,  43, 110,  44,
+    170, 223, 171, 224, 172, 225, 173, 226, 174,  45, 111,  46, 112,  47, 113,
+     48, 114,  49, 268, 313, 269, 314, 270, 315, 271, 316, 272, 353, 389, 354,
+    390, 355, 391, 356, 392, 357, 273, 317, 274, 318, 275, 319, 276, 320, 277,
+    358, 393, 359, 394, 360, 395, 361, 396, 362, 278, 321, 279, 322, 280, 323,
+    281, 324, 282, 363, 397, 364, 398, 365, 399, 366, 400, 367, 283, 325, 284,
+    326, 285, 327, 286, 328, 287, 368, 401, 369, 402, 370, 403, 371, 404, 372,
+    288, 329, 289, 330, 290, 331, 291, 332, 292,  50, 115,  51, 116,  52, 117,
+     53, 118,  54, 175, 227, 176, 228, 177, 229, 178, 230, 179,  55, 119,  56,
+    120,  57, 121,  58, 122,  59, 180, 231, 181, 232, 182, 233, 183, 234, 184,
+     60, 123,  61, 124,  62, 125,  63, 126,  64, 185, 235, 186, 236, 187, 237,
+    188, 238, 189,  65, 127,  66, 128,  67, 129,  68, 130,  69, 190, 239, 191,
+    240, 192, 241, 193, 242, 194,  70, 131,  71, 132,  72, 133,  73, 134,  74,
+)
+
+
 def load_a7c_grid_permutation() -> np.ndarray:
-    """Load the 405-node logical->physical grid permutation verified at a7C av-cam.bin + 0x926922."""
-    # Prefer reading directly from local extracted a7C av-cam.bin if available; else fallback to verified table
-    root = Path(__file__).resolve().parent.parent.parent
-    avcam = root / "fw_extract" / "ilce7c-fw200" / "system" / "av-cam.bin"
-    if avcam.is_file():
-        import struct
-        with avcam.open("rb") as f:
-            f.seek(0x926922)
-            perm = np.array(struct.unpack("<405H", f.read(810)), dtype=np.int32)
-        if perm.min() == 0 and perm.max() == 404 and len(set(perm.tolist())) == 405:
-            return perm
-    gt_path = root / "refs" / "ZV-E10-Custom-LUT" / "training" / "data" / "grid_tables.json"
-    gt = json.loads(gt_path.read_text(encoding="utf-8"))
-    return np.asarray(gt["permutation_logical_to_physical"], dtype=np.int32)
+    """Return the 405-node logical->physical grid permutation verified at ILCE-7C FW 2.00 av-cam.bin + 0x926922."""
+    return np.asarray(A7C_GRID_PERM_405, dtype=np.int32)
 
 
 GRID_PERM_LOGICAL_TO_PHYSICAL = load_a7c_grid_permutation()
@@ -108,50 +132,55 @@ def unpack_grid_to_logical(grid_phys: np.ndarray | list[int]) -> np.ndarray:
 
 
 def invert_stock_gamma(srgb: np.ndarray) -> np.ndarray:
-    """Invert STOCK_GAMMA96 to obtain pre-style linear RGB in [0, 1]."""
-    y_norm = STOCK_GAMMA96 / 1023.0
-    return np.interp(np.clip(srgb, 0.0, 1.0), y_norm, GAMMA96_AXIS)
+    """Invert STOCK_GAMMA96 to obtain pre-style linear RGB on Sony's 9-segment axis."""
+    x_ext = np.r_[0.0, GAMMA96_AXIS]
+    y_ext = np.r_[0.0, STOCK_GAMMA96 / 1023.0]
+    uy, idx = np.unique(y_ext, return_index=True)
+    return np.interp(np.clip(srgb, 0.0, 1.0), uy, x_ext[idx])
 
 
 def apply_gamma96(lin_rgb: np.ndarray, gamma96: np.ndarray) -> np.ndarray:
-    """Apply 96-point 10-bit piecewise-linear gamma curve to linear RGB in [0, 1]."""
-    y_norm = np.asarray(gamma96, dtype=np.float64) / 1023.0
-    return np.interp(np.clip(lin_rgb, 0.0, 1.0), GAMMA96_AXIS, y_norm)
+    """Apply signed odd-symmetric 96-point 10-bit EC gamma curve on Sony's 9-segment axis."""
+    x_ext = np.r_[0.0, GAMMA96_AXIS]
+    y_ext = np.r_[0.0, np.asarray(gamma96, dtype=np.float64) / 1023.0]
+    lin = np.asarray(lin_rgb, dtype=np.float64)
+    return np.sign(lin) * np.interp(np.abs(lin), x_ext, y_ext)
 
 
-def apply_chroma8(rgb_lin: np.ndarray, coef8: np.ndarray) -> np.ndarray:
-    """Sony BIONZ X 8-term (R-G, B-G) chroma transform.
+def apply_chroma8(rgb_in: np.ndarray, coef8: np.ndarray) -> np.ndarray:
+    """Sony ILCE-7C FW 2.00 clockwise 8-term (R-G, B-G) chroma transform.
 
-    Hardware structure:
+    Empirically verified via single-variable hardware probes P05..P12 (0.23-0.35 dE00):
     - Luma Y = (19*R + 38*G + 7*B) / 64
-    - u = R - G, v = B - G
-    - coef[0..3]: cross/shear terms (neutral: [-42, -86, -42, -86])
-    - coef[4..7]: gain terms (neutral: [64, 64, 64, 64])
-    Returns identity when coef8 == CHROMA_IDENTITY.
+    - rg = R - G, bg = B - G
+    - coef[0..3] / 256: clockwise quadrant cross-shears (BT.601 neutral: [-86, -42, -86, -42])
+        coef[0]: rg >= 0 -> Cb shear
+        coef[1]: bg <  0 -> Cr shear
+        coef[2]: rg <  0 -> Cb shear
+        coef[3]: bg >= 0 -> Cr shear
+    - coef[4..7] / 128: clockwise quadrant chroma gains (BT.601 neutral: [64, 64, 64, 64])
+        coef[4]: Cr >= 0 gain (Red)
+        coef[5]: Cb <  0 gain (Yellow)
+        coef[6]: Cr <  0 gain (Cyan/Green)
+        coef[7]: Cb >= 0 gain (Blue)
     """
     c = np.asarray(coef8, dtype=np.float64)
-    # Parameterize cleanly relative to exact hardware identity so coef == CHROMA_IDENTITY is 100% exact no-op
-    d_shear = (c[:4] - CHROMA_IDENTITY[:4].astype(np.float64)) / 256.0
-    g_ratio = c[4:8] / 64.0
+    shear = c[:4] / 256.0
+    gains = c[4:8] / 128.0
 
-    R, G, B = rgb_lin[..., 0], rgb_lin[..., 1], rgb_lin[..., 2]
+    R, G, B = rgb_in[..., 0], rgb_in[..., 1], rgb_in[..., 2]
     Y = (19.0 * R + 38.0 * G + 7.0 * B) / 64.0
-    dr = R - G
-    db = B - G
+    rg = R - G
+    bg = B - G
 
-    # Quadrant-aware gains & cross-shears (dr>=0 vs dr<0, db>=0 vs db<0)
-    gr = np.where(dr >= 0.0, g_ratio[0], g_ratio[1])
-    gb = np.where(db >= 0.0, g_ratio[2], g_ratio[3])
-    sr = np.where(db >= 0.0, d_shear[0], d_shear[1])
-    sb = np.where(dr >= 0.0, d_shear[2], d_shear[3])
+    cb = bg + np.where(rg >= 0.0, shear[0], shear[2]) * rg
+    cr = rg + np.where(bg >= 0.0, shear[3], shear[1]) * bg
+    cr = np.clip(cr * np.where(cr >= 0.0, gains[0], gains[2]), -0.5, 0.5)
+    cb = np.clip(cb * np.where(cb >= 0.0, gains[3], gains[1]), -0.5, 0.5)
 
-    dr_new = gr * dr + sr * db
-    db_new = gb * db + sb * dr
-
-    # Reconstruct R, G, B preserving exact Y = (19*R + 38*G + 7*B)/64
-    G_new = Y - (19.0 * dr_new + 7.0 * db_new) / 64.0
-    R_new = G_new + dr_new
-    B_new = G_new + db_new
+    R_new = Y + 1.402 * cr
+    G_new = Y - 0.714136 * cr - 0.344136 * cb
+    B_new = Y + 1.772 * cb
     return np.clip(np.stack([R_new, G_new, B_new], axis=-1), 0.0, 1.0)
 
 
@@ -210,13 +239,13 @@ def forward_bionz_x(
     """Full 4-stage BIONZ X hardware forward model: ST sRGB -> rendered sRGB."""
     # 0. Invert stock gamma to pre-style linear RGB
     lin = invert_stock_gamma(base_srgb)
-    # 1. 3x3 Color Matrix (Q10)
+    # 1. 3x3 Color Matrix (Q10, signed odd-symmetric pass-through into EC Gamma)
     M = np.asarray(matrix9, dtype=np.float64).reshape(3, 3) / 1024.0
-    lin_m = np.clip(lin @ M.T, 0.0, 1.0)
-    # 2. 8-term Sony chroma stage
-    lin_c = apply_chroma8(lin_m, coef8)
-    # 3. 96-point EC Gamma
-    srgb_3 = apply_gamma96(lin_c, gamma96)
+    lin_m = lin @ M.T
+    # 2. 96-point EC Gamma
+    srgb_g = apply_gamma96(lin_m, gamma96)
+    # 3. 8-term Sony chroma stage (post-gamma in BIONZ X)
+    srgb_3 = apply_chroma8(srgb_g, coef8)
     # 4. Optional 5x9x9 YCbCr residual grid
     if deltas_logical is None:
         return srgb_3

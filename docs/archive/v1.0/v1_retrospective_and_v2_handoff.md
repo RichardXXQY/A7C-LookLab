@@ -1,6 +1,6 @@
 # `a7c_Enhance` V1.0 完整复盘与 V2.0 交接手册
 
-> **用途**：供后续新对话 / V2.0 开发快速接手，阅读本文件 + [docs/PROGRESS.md](PROGRESS.md) 即可完整掌握目标硬件基线、机内当前状态、已踩坑的底层约束、一键构建/仿真/部署命令与 V2.0 路线图，无需翻阅冗长历史上下文。
+> **用途**：记录 V1.0 稳定基线、硬件底层红线与一键构建/仿真/部署命令。当前 **v1.1 升级主线与 SD 实测排障结论**请优先阅读 [docs/v1_1_plan.md](v1_1_plan.md)（总导航见 [docs/README.md](README.md)）。
 > **当前版本**：**V1.0 正式交付版**（实机验收 100% PASS，提交基准 `80ae37a`）
 > **目标机身**：Sony α7C 一代（`ILCE-7C`），固件 **Ver. 2.00**（`/version.txt == 39119_05.2021111501`），Linux `3.0.27_nl-rt106+ SMP preempt mod_unload ARMv7`，Cortex-A5 (`VFPv3-D16`, `softfp`, **无 NEON**)，`glibc 2.11.2`。
 
@@ -54,8 +54,8 @@
 
 1. **存储与挂载红线**：
    - `/tmp` 与 `/etc` 共享 **eMMC 持久化分区 `/dev/nflasha10`**——往 `/tmp` 写东西会落盘！真正纯内存盘只有 **`/tmp_bt`（1 MiB tmpfs）**，且仅在蓝牙开启、飞行模式关闭时由蓝牙服务挂载。
-   - **严禁在 Linux 侧对 `/dev/mmca10p1`（SD 卡）执行 `mount -o rw`**：索尼 RTOS 同时独占写卡，Linux 挂载写会直接损坏 FAT32/exFAT 文件系统！所有 SD 卡读取必须走只读块解析（见 [a7c_sd_ro.h](../src/mods/a7c_look/a7c_sd_ro.h)）或 `libInfraFsys.so`。
-2. **WBI 唤醒链不可变事实**（见 [step1_boot_chain_audit.md](step1_boot_chain_audit.md)）：
+   - **严禁在 Linux 侧对 SD 卡执行 `mount -o rw` 或在取景态裸读 `/dev/mmca*`**：索尼 RTOS（`PrFILE` / `libInfraFsys.so`）在取景期间独占管理 SD 控制器电源并在空闲时断电（`mmc_hwip_system_off`）；2026-12-08 真机 `dmesg` 实证：`/dev/mmca10p1` 在 `/dev/` 中并不存在（真实静态节点为 `/dev/mmca1` 250:11），且取景态 Linux 裸读 `/dev/mmca1` 会触发 `mmc_hwip_system_off` + `Buffer I/O error`。v1.1 起所有取景态 SD 卡读取统一改为在 `im.elf` 内只读调用 **`libInfraFsys.so`**（见 [v1_1_plan.md](v1_1_plan.md)）。
+2. **WBI 唤醒链不可变事实**（见 [archive/step1_boot_chain_audit.md](archive/step1_boot_chain_audit.md)）：
    - 保留 WBI（`warm.mode=2`）且不改 `/usr` 与内核时，正常开机唯一自动 `execve()` 的外部进程是 `libBTUtils.so` → `/usr/bin/startBTCore.sh` → `/usr/bin/bsa_server`。因此日常必须保持 **蓝牙 = 开、飞行模式 = 关**。
 3. **ARMv7 Cortex-A5 与 `ziglang 0.17.1` 编译铁律**：
    - 目标 CPU **无 NEON**，所有编进相机的二进制（`.mod`/`.so`/静态 ELF）必须强制带 `-mcpu=cortex_a5 -mfloat-abi=softfp -Xclang -target-feature -Xclang -neon`；Thumb SMOD v2 还必须带 `-Xclang -target-feature -Xclang +no-movt`、`MLV2_FLUSH_CPU_MASK=0x3`（避免 α7C CPU 2/3 亲和性死锁）。
@@ -125,8 +125,7 @@
 
 | 优先级 | 代号 | 目标与具体工作项 |
 | --- | --- | --- |
-| **P0** | **V2.0-A：`.cube` / `.dcp` / HNCS 一键适配 CLI** | 把 `docs/a7c_fw200_calibration.json` 接入 `src/colorlab/cli.py`，支持一条命令把任意外部 `.cube` / `.dcp`（含哈苏 HNCS、胶片预设）精准拟合为 α7C 原生 `ZVLOOK01` `.bin` + 配套 Lightroom `.dcp`，直接拷入 SD 卡 `/ZVC/` 免刷机热用。 |
-| **P0** | **V2.0-B：动态滤镜名同步（`a7c_bootd_arm`）** | 目前 `A7CLookPick.mod` 的 14 个菜单名称在编译期静态打包；在 `a7c_bootd_arm` 的 `stage_look_pick_mod()` 中直接从当前激活的 `looks.bin`（或 SD `/ZVC/*.bin`）读取真实 UTF-8/ASCII 槽位名写入内存盘 `A7CLookPick.mod` 的 `SMNU` 表并重算 FNV-1a，实现**SD 卡换任意自定义包，菜单自动显示新包里的滤镜名**，彻底告别电脑重编 `.mod`！ |
+| **P0** | **v1.1：`libInfraFsys.so` 多包 SD 热导入 + 哈苏定版** | 详案已独立落盘至 **[docs/v1_1_plan.md](v1_1_plan.md)**。其中实机标定外部 `.cube`/`.dcp` 转换引擎（`calibrated_fitter.py` + `cli.py`）与 `a7c_bootd_arm` 动态滤镜真名同步已完成，v1.1 聚焦把 `A7CLookTune.mod` 读卡层切换至 `libInfraFsys.so` 并支持 `/ZVC/` 多包热切换。 |
 | **P1** | **V2.0-C：全菜单触控 `MenuTouchFull_a7c_fw200.mod`** | 核验 [a7c_fw200_symbols.json](a7c_fw200_symbols.json) 中剩余 9 处待确认 `MTF.*` 偏移（`viewUnified2.so` 弹窗控制函数），基于 MIT `bionz-x-research` 编通并 Unicorn 验通开源版全菜单触控插件，直接丢进 `/setting/a7c_enhance/` 即可与现有插件共存。 |
 | **P1** | **V2.0-D：全开源自编 α7C `zvc_fl4.ko`（解锁 24 项动态色度）** | 基于 MIT `refs/ZV-E10-Custom-LUT/src/fl4_kmod/` 与本地 `fw_extract/ilce7c-fw200/system/av-cam.bin` 定位 α7C 内核 5 处 Hook 偏移，自编开源 `.ko`，彻底移除最后一个预编译二进制，并解锁 `coef24` 三亮度段动态色度（进一步压低高光/暗部色偏）。 |
 | **P2** | **V2.0-E：ModsUI 可视化侧栏 / 快捷键呼出** | 利用已精确定位的 `InfraInput::SendAttachEvent`（`0x008b8c2c`），在 `mlv2` 的 `MlUiApi` 上开发轻量级自定义键一键呼出浮层（兼顾取景无遮挡预览与实体拨轮切换）。 |

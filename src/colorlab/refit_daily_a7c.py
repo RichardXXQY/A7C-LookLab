@@ -39,6 +39,7 @@ from src.colorlab.bionz_x_model import (  # noqa: E402
     pack_grid_logical,
     unpack_grid_to_logical,
 )
+from src.colorlab.calibrated_fitter import audit_look_slot  # noqa: E402
 from src.colorlab.color_math import ciede2000, srgb_to_lab  # noqa: E402
 from src.colorlab.lut_io import LookSlot, inspect_zvlook_bundle, pack_zvlook_bundle  # noqa: E402
 from src.colorlab.pack_daily_bundle import DAILY_SELECTION  # noqa: E402
@@ -151,15 +152,15 @@ def solve_grid_ridge(pre_rgb: np.ndarray, target_rgb: np.ndarray, comp_a, comp_k
     for ch in range(3):
         rhs = A.T @ (delta_ycc[:, ch] / step_scales[ch])
         sol = np.linalg.solve(reg, rhs)
-        grid[:, ch] = np.clip(np.rint(sol), -63, 63)
+        grid[:, ch] = np.clip(np.rint(sol), -48, 48)
     return grid
 
 
 def invert_gamma_mono(y_srgb: np.ndarray, gamma96: np.ndarray) -> np.ndarray:
-    y_norm = np.asarray(gamma96, dtype=np.float64) / 1023.0
-    uniq_y, idx = np.unique(y_norm, return_index=True)
-    uniq_x = GAMMA96_AXIS[idx]
-    return np.interp(np.clip(y_srgb, 0.0, 1.0), uniq_y, uniq_x)
+    x_ext = np.r_[0.0, GAMMA96_AXIS]
+    y_ext = np.r_[0.0, np.asarray(gamma96, dtype=np.float64) / 1023.0]
+    uniq_y, idx = np.unique(y_ext, return_index=True)
+    return np.interp(np.clip(y_srgb, 0.0, 1.0), uniq_y, x_ext[idx])
 
 
 def build_training_palette() -> np.ndarray:
@@ -240,32 +241,47 @@ def fit_single_look_to_a7c(
         return slot, float(de.mean()), float(np.percentile(de, 95))
 
     # Stage 1: Jointly fit 3x3 matrix + 8 chroma coef + 12-knot gamma curve on measured ILCE-7C model
+    # with physically safe BIONZ X hardware envelope & conditioning priors
+    seed_mat_f = seed_mat / 1024.0
+    seed_coef_f = seed_coef.astype(np.float64)
+
     def res_3stage(p: np.ndarray) -> np.ndarray:
         mat = p[:9].reshape(3, 3)
         coef = p[9:17]
         g96 = build_g(p[17:])
-        lin_m = np.clip(x_a7c @ mat.T, 0.0, 1.0)
+        lin_m = x_a7c @ mat.T
         g = apply_gamma96(lin_m, g96)
         pred = apply_chroma8(g, coef)
-        return (pred - target_rgb).ravel()
+        main = (pred - target_rgb).ravel()
+        reg_mat = (mat - seed_mat_f).ravel() * 0.20
+        reg_row = (mat.sum(axis=1) - 1.0) * 1.4
+        reg_shear = ((coef[:4] - seed_coef_f[:4]) / 128.0) * 0.45
+        reg_gain_sym = ((coef[4:8] - np.mean(coef[4:8])) / 64.0) * 0.60
+        return np.concatenate([main, reg_mat, reg_row, reg_shear, reg_gain_sym])
 
-    x0 = np.concatenate([(seed_mat / 1024.0).ravel(), seed_coef.astype(np.float64), np.zeros(len(knots))])
-    lb = np.concatenate([[-1.5] * 9, [-220.0] * 4, [10.0] * 4, [-220.0] * len(knots)])
-    ub = np.concatenate([[2.2] * 9, [220.0] * 4, [235.0] * 4, [220.0] * len(knots)])
+    mat_lb = np.array([0.55, -0.52, -0.52, -0.52, 0.55, -0.52, -0.52, -0.52, 0.55])
+    mat_ub = np.array([1.48,  0.45,  0.45,  0.45, 1.48,  0.45,  0.45,  0.45, 1.48])
+    x0 = np.concatenate([seed_mat_f.ravel(), seed_coef_f, np.zeros(len(knots))])
+    lb = np.concatenate([mat_lb, [-160.0] * 4, [32.0] * 4, [-220.0] * len(knots)])
+    ub = np.concatenate([mat_ub, [60.0] * 4, [165.0] * 4, [220.0] * len(knots)])
     x0 = np.clip(x0, lb + 1e-3, ub - 1e-3)
-    r = least_squares(res_3stage, x0, bounds=(lb, ub), max_nfev=90)
+    r = least_squares(res_3stage, x0, bounds=(lb, ub), max_nfev=110)
 
-    mat_q = np.clip(np.rint(r.x[:9] * 1024.0), -4096, 4096).astype(int)
-    coef_q = np.clip(np.rint(r.x[9:17]), [-256] * 4 + [0] * 4, 255).astype(int)
+    mat_q = np.clip(np.rint(r.x[:9] * 1024.0), -560, 1520).astype(int)
+    coef_q = np.clip(np.rint(r.x[9:17]), [-160] * 4 + [32] * 4, [60] * 4 + [165] * 4).astype(int)
     g_q = np.rint(build_g(r.x[17:])).astype(int)
 
     pre_rgb = apply_chroma8(
-        apply_gamma96(np.clip(x_a7c @ (mat_q.reshape(3, 3).T / 1024.0), 0.0, 1.0), g_q.astype(np.float64)),
+        apply_gamma96(x_a7c @ (mat_q.reshape(3, 3).T / 1024.0), g_q.astype(np.float64)),
         coef_q.astype(np.float64),
     )
 
     # Stage 2: Fit smooth 5x9x9 3D residual grid directly on measured ILCE-7C grid response
-    grid_l = solve_grid_ridge(pre_rgb, target_rgb, comp_a, comp_k, step_scales, lam=0.12)
+    grid_l = solve_grid_ridge(pre_rgb, target_rgb, comp_a, comp_k, step_scales, lam=0.24)
+    # Keep near-neutral grid transitions smooth (avoid pastel halos on off-whites)
+    g599 = grid_l.reshape(5, 9, 9, 3)
+    g599[1:5, 3:6, 3:6, 1:] = np.clip(g599[1:5, 3:6, 3:6, 1:], -14.0, 14.0)
+    grid_l = g599.reshape(405, 3)
     final_rgb = apply_grid_calibrated(pre_rgb, grid_l, comp_a, comp_k, step_scales)
     de = ciede2000(srgb_to_lab(final_rgb), tgt_lab)
 
@@ -288,15 +304,15 @@ def main() -> int:
     # First invert a7c_st_coef by quick Gauss-Newton per sample so apply_chroma8(g_in, a7c_st_coef) == st_samples
     st_samples = build_training_palette()
     g_est = st_samples.copy()
-    for _ in range(12):
+    for _ in range(18):
         err = apply_chroma8(g_est, a7c_st_coef) - st_samples
         g_est = np.clip(g_est - 0.55 * err, 0.0, 1.0)
     lin_post_a7c = invert_gamma_mono(g_est, a7c_st_gamma)
     inv_a7c = np.linalg.inv(a7c_st_mat / 1024.0)
-    x_a7c = np.clip(lin_post_a7c @ inv_a7c.T, 0.0, 1.0)
+    x_a7c = lin_post_a7c @ inv_a7c.T
 
     # Sanity-check our ILCE-7C Stock ST inversion roundtrip!
-    rt_st = apply_chroma8(apply_gamma96(np.clip(x_a7c @ (a7c_st_mat.T / 1024.0), 0.0, 1.0), a7c_st_gamma), a7c_st_coef)
+    rt_st = apply_chroma8(apply_gamma96(x_a7c @ (a7c_st_mat.T / 1024.0), a7c_st_gamma), a7c_st_coef)
     rt_de = ciede2000(srgb_to_lab(rt_st), srgb_to_lab(st_samples))
     print(f"[a7c-refit] ILCE-7C ST inversion roundtrip ({len(st_samples)} colors): dE00 mean={rt_de.mean():.3f} p95={np.percentile(rt_de,95):.3f}", flush=True)
 
@@ -340,9 +356,12 @@ def main() -> int:
         slot.look_id = lid
         slot.name = menu_label
         out_slots.append(slot)
+        gl = unpack_grid_to_logical(slot.grid405_phys) if slot.grid_enabled else None
+        sa = audit_look_slot(slot, gl, calib, val_de00_mean=de_mean, val_de00_p95=de_p95, monochrome=is_mono)
         print(
             f"  [{idx:02d}] {menu_label:<16} | dE00 mean={de_mean:5.2f} p95={de_p95:5.2f} "
-            f"| coef[4..7]={slot.coef8[4:]} | mono={is_mono}",
+            f"| coef[4..7]={slot.coef8[4:]} | [{sa.status}]"
+            + (f" ({'; '.join(sa.warnings)})" if sa.warnings else ""),
             flush=True,
         )
 
