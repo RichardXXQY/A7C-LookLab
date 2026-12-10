@@ -26,9 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 VENDOR_USB_DIR = ROOT / "refs" / "sony-a7c-open-plugin" / "release" / "beta-stage1-ram" / "vendor_usb"
-KMOD_SRC = ROOT / "refs" / "sony-a7c-open-plugin" / "release" / "beta-stage1-ram" / "payloads" / "03_lut_kernel" / "zvc_fl4.ko"
+KMOD_SRC = OUT / "zvc_fl4_cap32.ko"
 EXPECTED_VERSION = b"39119_05.2021111501"
-EXPECTED_KMOD_SHA256 = "cc8bc5de7c0db6a613d11c8b2556f6ad621f3a865814607bc5153db853649963"
+EXPECTED_KMOD_SHA256 = "deea00b5d04ae67fe379734910be9d1dbc686e09b5869223a4881b4479359826"
 PRELOAD_LINE = b"/setting/a7c_enhance/a7c_preload.so\n"
 
 FILE_CONTROL = 0xFF01
@@ -321,8 +321,10 @@ def main() -> int:
                 return
 
             if args.mode == "update-bootd":
-                print("[a7c_enhance] Updating a7c_bootd_arm + A7CLookPack.mod + A7CLookTune.mod (preload & looks untouched):", flush=True)
+                print("[a7c_enhance] Updating core.bin + zvc_fl4.ko + a7c_bootd_arm + A7CLookPack/Tune (preload & looks untouched):", flush=True)
                 record["uploads"] = [
+                    upload_verified(camera, "/setting/a7c_enhance/core.bin", blobs["core.bin"], "/setting/a7c_enhance/"),
+                    upload_verified(camera, "/setting/a7c_enhance/zvc_fl4.ko", blobs["zvc_fl4.ko"], "/setting/a7c_enhance/"),
                     upload_verified(camera, "/setting/a7c_enhance/a7c_bootd_arm", blobs["a7c_bootd_arm"], "/setting/a7c_enhance/"),
                     upload_verified(camera, "/setting/a7c_enhance/A7CLookPack.mod", blobs["A7CLookPack.mod"], "/setting/a7c_enhance/"),
                     upload_verified(camera, "/setting/a7c_enhance/A7CLookTune.mod", blobs["A7CLookTune.mod"], "/setting/a7c_enhance/"),
@@ -335,7 +337,7 @@ def main() -> int:
                 if ch["exit_code"] != 0:
                     raise RuntimeError(f"chmod/sync failed: {ch}")
                 record["completed"] = True
-                print("[PASS] a7c_bootd_arm + A7CLookPack.mod + A7CLookTune.mod updated & synced! Unplug, pull battery >=30s, reboot & check Mods menu!", flush=True)
+                print("[PASS] core.bin + zvc_fl4.ko + a7c_bootd_arm + A7CLookPack/Tune updated & synced! Unplug, pull battery >=30s, reboot & check Mods menu!", flush=True)
                 return
 
             if args.mode == "uninstall-sdboot":

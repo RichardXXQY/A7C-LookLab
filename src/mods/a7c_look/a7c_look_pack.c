@@ -97,6 +97,31 @@ static void format_pack_label(char dst[18], const char *sort_name) {
     dst[len] = 0;
 }
 
+static void init_fixed_pack_labels(char labels[15][18]) {
+    a7c_memset(labels, 0, 15u * 18u);
+    /* Build fixed labels on stack so .rodata has zero space-aligned words in RLC1 ranges */
+    labels[0][0] = 'K'; labels[0][1] = 'e'; labels[0][2] = 'e'; labels[0][3] = 'p';
+    labels[0][4] = ' '; labels[0][5] = 'C'; labels[0][6] = 'u'; labels[0][7] = 'r';
+    labels[0][8] = 'r'; labels[0][9] = 'e'; labels[0][10] = 'n'; labels[0][11] = 't';
+    labels[1][0] = 'S'; labels[1][1] = 'c'; labels[1][2] = 'a'; labels[1][3] = 'n';
+    labels[1][4] = ' '; labels[1][5] = '/'; labels[1][6] = 'Z'; labels[1][7] = 'V';
+    labels[1][8] = 'C'; labels[1][9] = ' '; labels[1][10] = 'L'; labels[1][11] = 'i';
+    labels[1][12] = 's'; labels[1][13] = 't';
+}
+
+static void format_reboot_pack_label(char dst[18], const char *sort_name) {
+    char clean[18];
+    format_pack_label(clean, sort_name);
+    dst[0] = 'R'; dst[1] = 'e'; dst[2] = 'b'; dst[3] = 'o';
+    dst[4] = 'o'; dst[5] = 't'; dst[6] = '-'; dst[7] = '>';
+    uint32_t k = 0u;
+    while (clean[k] && (8u + k) < 17u) {
+        dst[8u + k] = clean[k];
+        k++;
+    }
+    dst[8u + k] = 0;
+}
+
 static void handle_scan_list(void) {
     uint8_t *scratch = (uint8_t *)(uintptr_t)(__smod_bss + PACK_SCRATCH_OFF);
     uint8_t *find_buf = (uint8_t *)(uintptr_t)(__smod_bss + PACK_FINDBUF_OFF);
@@ -108,15 +133,7 @@ static void handle_scan_list(void) {
     if (shown > PACK_MAX_SLOTS) shown = PACK_MAX_SLOTS;
 
     char labels[15][18];
-    a7c_memset(labels, 0, sizeof(labels));
-    /* Build fixed labels on stack so .rodata has zero space-aligned words in RLC1 ranges */
-    labels[0][0] = 'K'; labels[0][1] = 'e'; labels[0][2] = 'e'; labels[0][3] = 'p';
-    labels[0][4] = ' '; labels[0][5] = 'C'; labels[0][6] = 'u'; labels[0][7] = 'r';
-    labels[0][8] = 'r'; labels[0][9] = 'e'; labels[0][10] = 'n'; labels[0][11] = 't';
-    labels[1][0] = 'S'; labels[1][1] = 'c'; labels[1][2] = 'a'; labels[1][3] = 'n';
-    labels[1][4] = ' '; labels[1][5] = '/'; labels[1][6] = 'Z'; labels[1][7] = 'V';
-    labels[1][8] = 'C'; labels[1][9] = ' '; labels[1][10] = 'L'; labels[1][11] = 'i';
-    labels[1][12] = 's'; labels[1][13] = 't';
+    init_fixed_pack_labels(labels);
 
     for (uint32_t i = 0u; i < shown; i++) {
         format_pack_label(labels[2u + i], packs[i].sort_name);
@@ -170,9 +187,15 @@ static void handle_load_pack(uint32_t pack_idx) {
                                     1 /* hot_swap */, st.bundle_crc32,
                                     slot, adj, &new_cnt, &new_crc);
         if (urc != 0) {
-            urc = a7c_zvc_upload_bundle(scratch, (uint32_t)sz,
-                                        0 /* cold load */, 0u,
-                                        slot, adj, &new_cnt, &new_crc);
+            int cold_rc = a7c_zvc_upload_bundle(scratch, (uint32_t)sz,
+                                                0 /* cold load */, 0u,
+                                                slot, adj, &new_cnt, &new_crc);
+            if (cold_rc == 0) {
+                urc = 0;
+            } else if (cold_rc != -16) {
+                /* Preserve original hot_swap error (e.g. -28 ENOSPC) when cold load returns -EBUSY */
+                urc = cold_rc;
+            }
         }
         if (urc == 0) {
             char look_names[14][18];
@@ -203,6 +226,36 @@ static void handle_load_pack(uint32_t pack_idx) {
                                                  scratch, PACK_SCRATCH_CAP);
                 if (sync_rc == 0) {
                     a7c_request_mlv2_reload_pick();
+                }
+            }
+        } else if (urc == -28 /* -ENOSPC: per-boot hot_grid_banks cap reached */) {
+            /* Stage chosen pack to persistent looks.bin so next reboot activates it cleanly,
+             * without desyncing live state.bin / A7CLookPick.mod, and show Reboot-> label. */
+            if (save_cached_bundle(scratch, (uint32_t)sz) == 0) {
+                uint32_t shown = diag.pack_count;
+                if (shown > PACK_MAX_SLOTS) shown = PACK_MAX_SLOTS;
+                if (pack_idx < shown) {
+                    char labels[15][18];
+                    init_fixed_pack_labels(labels);
+                    for (uint32_t i = 0u; i < shown; i++) {
+                        if (i == pack_idx) {
+                            format_reboot_pack_label(labels[2u + i], packs[i].sort_name);
+                        } else {
+                            format_pack_label(labels[2u + i], packs[i].sort_name);
+                        }
+                    }
+                    const char *src_pack = (a7c_has_persistent_dir() &&
+                                            a7c_sc2(A7C_NR_ACCESS, (long)A7C_PACK_SRC_FLASH, 4L) == 0)
+                                               ? A7C_PACK_SRC_FLASH
+                                               : A7C_PACK_DST_RAM;
+                    int changed = 0;
+                    sync_rc = a7c_sync_radio_mod(src_pack, A7C_PACK_TMP_RAM, A7C_PACK_DST_RAM,
+                                                 labels, 2u + shown, (uint8_t)(2u + pack_idx), 0,
+                                                 1 /* skip_if_unchanged */, &changed,
+                                                 scratch, PACK_SCRATCH_CAP);
+                    if (sync_rc == 0 && changed) {
+                        a7c_request_mlv2_reload_pack();
+                    }
                 }
             }
         }
