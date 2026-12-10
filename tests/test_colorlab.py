@@ -140,10 +140,19 @@ class TestColorLab(unittest.TestCase):
         np.testing.assert_array_equal(deltas, back)
 
     def test_color_space_roundtrip(self):
+        from colorlab.color_math import _oetf_logc3, _oetf_logc4
+        from colorlab.convert_lut_pack import detect_source_defaults
+
         rgb = np.array([[0.2, 0.5, 0.8], [0.7, 0.3, 0.1], [0.5, 0.5, 0.5]])
-        for sp in ("display-p3", "rec709", "slog3-sgamut3-cine", "flog"):
+        for sp in ("display-p3", "rec709", "slog3-sgamut3-cine", "flog", "logc3", "logc4"):
             rt = convert_space(convert_space(rgb, "srgb", sp), sp, "srgb")
             self.assertLess(float(np.max(np.abs(rgb - rt))), 1e-3, msg=f"space={sp}")
+        # Official ARRI 18% middle gray checkpoints
+        self.assertAlmostEqual(float(_oetf_logc3(np.array([0.18]))[0]), 0.3910, places=3)
+        self.assertAlmostEqual(float(_oetf_logc4(np.array([0.18]))[0]), 0.2784, places=3)
+        # Auto-detection for ARRI LogC3 vs LogC4
+        self.assertEqual(detect_source_defaults(Path("ARRI_LogC4_to_709.cube"))["in_space"], "logc4")
+        self.assertEqual(detect_source_defaults(Path("ARRI_LogC3_K1S1.cube"))["in_space"], "logc3")
 
     def test_probe9_and_zvlook_v1_v2(self):
         with tempfile.TemporaryDirectory() as td:

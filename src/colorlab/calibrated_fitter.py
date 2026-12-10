@@ -357,7 +357,7 @@ def eval_cube_from_linear_srgb(
     if dst_g != "srgb":
         M = np.linalg.solve(GAMUTS_TO_XYZ[dst_g], GAMUTS_TO_XYZ["srgb"])
         lin = np.maximum(lin @ M.T, 0.0)
-    lut_in = np.clip(enc(lin), 0.0, 1.0)
+    lut_in = np.clip(enc(lin), cube.domain_min, cube.domain_max)
     lut_out = np.clip(cube.evaluate(lut_in), 0.0, 1.0)
     if out_space == "srgb":
         return lut_out
@@ -438,6 +438,11 @@ def make_source_evaluator(
             if cube is not None:
                 return eval_cube_in_srgb(cube, st_rgb, in_space=in_space, out_space=out_space, ev_shift=ev)
             return eval_dcp_in_srgb(p, st_rgb, ev_shift=ev)
+        if domain == "linear-srgb":
+            lin_srgb = srgb_to_linear(st_rgb)
+            if cube is not None:
+                return eval_cube_from_linear_srgb(cube, lin_srgb, in_space=in_space, out_space=out_space, ev_shift=ev)
+            return eval_dcp_from_linear_srgb(p, lin_srgb, ev_shift=ev)
         if domain == "pre-gamma":
             _, lin_pre = invert_a7c_st(st_rgb, calib)
             if cube is not None:
@@ -449,7 +454,7 @@ def make_source_evaluator(
     if auto_ev:
         # Bisection search for neutral gray 0.50 -> target_gray50
         g50 = np.array([[0.50, 0.50, 0.50]], dtype=np.float64)
-        lo, hi = -2.5, 2.5
+        lo, hi = -3.5, 4.5
         for _ in range(28):
             mid = 0.5 * (lo + hi)
             val = float(eval_at_ev(g50, mid).mean())

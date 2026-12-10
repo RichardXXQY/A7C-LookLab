@@ -35,6 +35,27 @@
 
 ---
 
+## 预置滤镜包与实景对比（`packs/`，下载即拷入 SD 卡 `/ZVC/`）
+
+仓库 `packs/` 目录提供 **3 套已通过 ILCE-7C FW 2.00 真机标定与 6 道硬件安全门禁的 8.3 短名 `.bin` 包（共 24 款滤镜）**，可直接拷入 SD 卡 `/ZVC/` 目录使用（注：`.bin` 仅包含面向 ILCE-7C BIONZ X 硬件拟合出的寄存器参数表，不包含任何第三方原始 `.cube`/`.dcp` 源文件）：
+
+### 1. 日常主力跨品牌包 — [`packs/01_daily.bin`](packs/01_daily.bin)（14 款）
+包含索尼原厂 `FL / FL2 / FL3 / IN / PT`、富士 `ClassicChr / ClassicNeg / Provia / Reala Ace / Acros B&W`、理光 `GR Pos / Neg`、徕卡 `M9 Std`、柯达 `Portra 400`。
+
+![Daily 14 Looks Comparison](docs/assets/preview_daily_14.jpg)
+
+### 2. 哈苏自然色彩专题包 — [`packs/02_hncs.bin`](packs/02_hncs.bin)（4 款）
+包含 `HNCS Clean`、`HNCS X2D2 DCP`、`Phocus X2D Std`、`Phocus X2D Nat`，矩阵行和严格锁死 `[1024, 1024, 1024]`、灰轴零偏色。
+
+![Hasselblad HNCS 4 Looks Comparison](docs/assets/preview_hncs_4.jpg)
+
+### 3. 阿莱电影机色彩专题包 — [`packs/03_arri.bin`](packs/03_arri.bin)（6 款）
+基于 `linear-srgb → AWG3/LogC3 & AWG4/LogC4 → BT.1886 Gamma 2.4 → sRGB` 完整电影色彩科学链路，覆盖三代阿莱风格（标准电影反差 + `+0.35 EV` 日常通透 `Bright` 双档位）：`ARRI K1S1`、`ARRI K1S1 Bright`、`ARRI 709`、`ARRI 709 Bright`、`ARRI REVEAL`、`ARRI REVEAL Bright`（全 6 槽 `0.82–1.27 ΔE00`，`[PASS]`）。
+
+![ARRI Cinema 6 Looks Comparison](docs/assets/preview_arri_6.jpg)
+
+---
+
 ## 快速开始（Quick Start）
 
 ### 1. 仅使用色彩引擎 / 转包 / `.ARW` 预演（零外部仓依赖）

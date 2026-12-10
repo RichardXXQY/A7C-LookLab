@@ -21,6 +21,7 @@ out/
 *.a
 *.so
 *.bin
+!packs/*.bin
 *.img
 *.elf
 *.pyc

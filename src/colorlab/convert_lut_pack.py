@@ -86,7 +86,9 @@ def detect_source_defaults(path: Path) -> dict[str, object]:
         (("vlog", "v-log", "vgamut", "v-gamut"), "vlog"),
         (("clog3", "c-log3", "canon log 3"), "clog3"),
         (("nlog", "n-log"), "nlog"),
-        (("logc3", "logc", "arri"), "logc3"),
+        (("logc4", "awg4", "alexa35", "alexa 35", "reveal"), "logc4"),
+        (("scene-linear", "linear_awg3", "linear-awg3"), "linear-awg3"),
+        (("logc3", "logc", "awg3", "k1s1", "arri"), "logc3"),
     ]
     for keywords, sp in log_rules:
         if any(k in header_txt for k in keywords):
@@ -227,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--manifest", type=Path, help="Optional JSON manifest describing looks & color spaces")
     ap.add_argument("--out", "-o", type=Path, required=True, help="Output .bin path (8.3 filename, e.g. out/03_fuji.bin)")
     ap.add_argument("--calib", type=Path, default=DEFAULT_CALIB_PATH, help="ILCE-7C calibration JSON path")
-    ap.add_argument("--domain", choices=("display", "pre-gamma"), default=None, help="Override input domain")
+    ap.add_argument("--domain", choices=("display", "linear-srgb", "pre-gamma"), default=None, help="Override input domain")
     ap.add_argument("--in-space", default=None, help="Override input color space (srgb, vlog, slog3-sgamut3-cine, flog, ...)")
     ap.add_argument("--out-space", default=None, help="Override output color space (default: srgb)")
     ap.add_argument("--ev-shift", type=float, default=0.0, help="Manual linear EV trim (stops)")

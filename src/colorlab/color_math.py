@@ -182,6 +182,7 @@ GAMUTS_TO_XYZ = {
     "vgamut": _primaries_to_xyz_matrix(0.730, 0.280, 0.165, 0.840, 0.100, -0.030),
     "cgamut": _primaries_to_xyz_matrix(0.740, 0.270, 0.170, 1.140, 0.080, -0.100),
     "awg3": _primaries_to_xyz_matrix(0.684, 0.313, 0.221, 0.848, 0.0861, -0.102),
+    "awg4": _primaries_to_xyz_matrix(0.7347, 0.2653, 0.1424, 0.8576, 0.0991, -0.0308),
 }
 
 
@@ -280,6 +281,32 @@ def _eotf_logc3(v: np.ndarray) -> np.ndarray:
     return np.where(v > 0.1496582, (np.power(10.0, (v - 0.385537) / 0.247190) - 0.052272) / 5.555556, (v - 0.092809) / 5.367655)
 
 
+# ARRI LogC4 Specification (ALEXA 35 / REVEAL Color Science)
+_LOGC4_A = (2.0**18 - 16.0) / 117.45
+_LOGC4_B = (1023.0 - 95.0) / 1023.0
+_LOGC4_C = 95.0 / 1023.0
+_LOGC4_S = (7.0 * math.log(2.0) * (2.0 ** (7.0 - 14.0 * _LOGC4_C / _LOGC4_B))) / (_LOGC4_A * _LOGC4_B)
+_LOGC4_T = (2.0 ** (14.0 * (-_LOGC4_C / _LOGC4_B) + 6.0) - 64.0) / _LOGC4_A
+
+
+def _oetf_logc4(x: np.ndarray) -> np.ndarray:
+    x = np.asarray(x, dtype=np.float64)
+    return np.where(
+        x >= _LOGC4_T,
+        (np.log2(np.maximum(_LOGC4_A * x + 64.0, 1e-12)) - 6.0) / 14.0 * _LOGC4_B + _LOGC4_C,
+        (x - _LOGC4_T) / _LOGC4_S,
+    )
+
+
+def _eotf_logc4(v: np.ndarray) -> np.ndarray:
+    v = np.asarray(v, dtype=np.float64)
+    return np.where(
+        v >= 0.0,
+        (np.power(2.0, 14.0 * (v - _LOGC4_C) / _LOGC4_B + 6.0) - 64.0) / _LOGC4_A,
+        v * _LOGC4_S + _LOGC4_T,
+    )
+
+
 # Space registry: name -> (gamut_key, encode_fn, decode_fn)
 COLOR_SPACES: dict[str, tuple[str, object, object]] = {
     "srgb": ("srgb", linear_to_srgb, srgb_to_linear),
@@ -299,6 +326,9 @@ COLOR_SPACES: dict[str, tuple[str, object, object]] = {
     "clog3": ("cgamut", _oetf_clog3, _eotf_clog3),
     "nlog": ("rec2020", _oetf_nlog, _eotf_nlog),
     "logc3": ("awg3", _oetf_logc3, _eotf_logc3),
+    "logc4": ("awg4", _oetf_logc4, _eotf_logc4),
+    "linear-awg3": ("awg3", lambda x: np.maximum(x, 0.0), lambda v: np.maximum(v, 0.0)),
+    "linear-awg4": ("awg4", lambda x: np.maximum(x, 0.0), lambda v: np.maximum(v, 0.0)),
 }
 
 

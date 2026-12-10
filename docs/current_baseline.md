@@ -28,6 +28,8 @@
   - Slot 06–14：基于 v2 标定原生重拟合（`Fuji ClassicChr / ClassicNeg / Provia / Reala Ace / Acros B&W`、`Ricoh GR Pos / Neg`、`Leica M9 Std`、`Kodak Portra400`）
 - `02_hncs.bin`（`8,648 B`，4 款哈苏 HNCS 专题包，SHA-256 `53a00cd2418d71f3...`）：
   - `HNCS Clean`（`0.51 ΔE00`）、`HNCS X2D2 DCP`（`0.58 ΔE00`）、`Phocus X2D Std`（`1.10 ΔE00`）、`Phocus X2D Nat`（`1.35 ΔE00`），4 款矩阵行和严格 `[1024, 1024, 1024]`、灰轴偏色 `0.0000`。
+- `03_arri.bin`（`12,960 B`，6 款阿莱电影机色彩专题包，SHA-256 `05e9a17552c52d63...`，全 6 槽 `[PASS]`）：
+  - `ARRI K1S1` / `ARRI K1S1 Bright`（LogC3 Classic 709，`0.85–0.87 ΔE00`）、`ARRI 709` / `ARRI 709 Bright`（LogC3 现代 709，`0.82–0.86 ΔE00`）、`ARRI REVEAL` / `ARRI REVEAL Bright`（ALEXA 35 LogC4/AWG4，`1.23–1.27 ΔE00`），统一采用 `linear-srgb + BT.1886 Gamma 2.4 → sRGB` 链路，兼顾扎实电影暗部与丝滑高光滚降。
 
 ---
 
