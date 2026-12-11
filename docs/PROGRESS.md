@@ -14,7 +14,8 @@
 | **Step 3：开源 `mlv2` + 60fps `PerfFix`** | ✅ 主干完成 | 100% | MIT `mlv2`（Core 39/39 + Guard 19/19 全 PASS）+ 60fps `PerfFix_a7c_fw200.mod`（全 PASS） |
 | **V1.0：旗舰 `A7CLook` + 极速 SD-Boot** | ✅ 已交付归档 | 100% | 保 WBI ~1s 瞬启、断电恢复、60fps `PerfFix`；历史规划与复盘归档于 `docs/archive/v1.0/` |
 | **v1.1：`libInfraFsys` 多包热切 + 4 插件解耦** | ✅ 实机交付归档 | 100% | 实机热更成功，64GB exFAT SD `/ZVC/` `Scan /ZVC List` 与 `01_daily` ↔ `02_hncs` 热切一次跑通；历史计划归档于 `docs/archive/v1.1/` |
-| **v1.2：全 15 帧 IMX410+BIONZ X 标定 v2 + 零试拍工作流** | ✅ 当前基线 | 100% | 15 帧+ARW 彻底实锤顺时针 `coef8` / 9 段 Gamma / `row_sum=1024`（`0.23–0.55 ΔE00`）；落地 [convert_lut_pack.py](../src/colorlab/convert_lut_pack.py) 与单张 `.ARW` 离线预演器 [render_pack_preview.py](../src/colorlab/render_pack_preview.py)；终版 `01_daily` + `02_hncs` 全 18/18 `[PASS]` 上卡 |
+| **v1.2：全 15 帧 IMX410+BIONZ X 标定 v2 + 零试拍工作流** | ✅ 已完成 | 100% | 15 帧+ARW 彻底实锤顺时针 `coef8` / 9 段 Gamma / `row_sum=1024`（`0.23–0.55 ΔE00`）；落地 [convert_lut_pack.py](../src/colorlab/convert_lut_pack.py) 与单张 `.ARW` 离线预演器 [render_pack_preview.py](../src/colorlab/render_pack_preview.py)；终版 `01_daily` + `02_hncs` + `03_arri` 全 `[PASS]` 上卡 |
+| **v1.3：多包热切 32 次上限升级 + OFF 状态菜单热重载闭环** | ✅ 当前基线 | 100% | 实机探针根治 `zvc_fl4.ko` 8 次热切 `-28` 上限（[patch_zvc_kmod_cap32.py](../src/mods/a7c_look/patch_zvc_kmod_cap32.py) 1 字节补丁升至 32 次）、`mlv2` OFF 状态跳过重载 `reload_scan`、以及 `A7CLookPack` 错误码遮蔽与 `-28` 自动落盘提示 `Reboot->包名`；Unicorn + 实机冷重启闭环验收通过 |
 
 ---
 
@@ -102,3 +103,20 @@
   - 升级 [bionz_x_model.py](../src/colorlab/bionz_x_model.py)、[calibrated_fitter.py](../src/colorlab/calibrated_fitter.py)、[refit_daily_a7c.py](../src/colorlab/refit_daily_a7c.py)（中性灰矩阵严格锁死 `row_sum = 1024` + 广色域 Log 奇异点屏蔽 + 自动硬件安全门禁 `audit_look_slot()`），重算终版 `01_daily.bin`（14/14 `[PASS]`）与 `02_hncs.bin`（4/4 `[PASS]`，`0.51–1.35 ΔE00`，`grayChroma = 0.0000`）并校验部署至 `E:\ZVC\`。
   - 新增 [convert_lut_pack.py](../src/colorlab/convert_lut_pack.py)（6 道防翻车护栏 + 8.3 校验 + `--deploy-sd`）与 [render_pack_preview.py](../src/colorlab/render_pack_preview.py)（仅需单张标准 ST `.ARW` 即可离线预演全套 18 款滤镜实景效果，已在 `DSC05512.ARW` 验证通过）。
   - [test_colorlab.py](../tests/test_colorlab.py) 扩展至 **9/9 PASS**；文档按 `v1.0` / `v1.1` 版本归档至 `docs/archive/`，确立 [current_baseline.md](current_baseline.md) 为唯一当前基线入口。
+
+### 2026-12-10（v1.3 机身多包热切闭环修复与上限升级）
+- **[捕获并根治多包热切失效三连 Bug — 升级至 v1.3]**：
+  - **现象**：实机在 `A7C Look Pack` 选中 `03_arri` / `02_hncs` 后，`A7C Look` 列表仍停留在 `01_daily`，`/tmp_bt/a7c_fsys.log` 记录 `u=fffffff0`（`-16` = `-EBUSY`）。
+  - **实机非破坏探针 + 真实 `zvc_fl4.ko` 反汇编与 Unicorn 联合复现锁定 3 处叠加根因**：
+    1. **主因（`zvc_fl4.ko` 硬编码 8 次热切上限）**：原版 A7C `zvc_fl4.ko` 为避免 RTOS/DSP 悬空指针不 `vfree` 旧 3D Grid bank，在 `.text+0x0bd4` 硬编码 `cmp r3, #7`（单次开机最多 8 次带 Grid 热替换），第 9 次直接返回 `-28`（`-ENOSPC`）。实测机身可用 `VmallocChunk = 1024 MB`、可回收缓存 `55 MB`，并不缺内存。
+    2. **次因 1（错误码遮蔽 + 静默失败）**：[a7c_look_pack.c](../src/mods/a7c_look/a7c_look_pack.c) 在 `hot_swap` 返回 `-28` 后盲目回退 `cold load`，被内核返回 `-16`（`-EBUSY`）覆盖真实错误码，且无落盘或菜单提示。
+    3. **次因 2（OFF 状态不刷新菜单）**：实机 `/tmp_bt/mods/mod_loader.log` 捕获 `reload_scan 00000001`——当 `A7C Look` 处于 `Original (OFF)` 时，`mlv2` `core.c` 的 `reload_mod()` 看到 `!m->enabled` 直接跳过重载，不退出整个 MENU 重进就看不到新包列表。
+  - **三项彻底修复**：
+    1. 新增 [patch_zvc_kmod_cap32.py](../src/mods/a7c_look/patch_zvc_kmod_cap32.py)：强校验上游 `zvc_fl4.ko` SHA-256 与 `.text+0x0bd0..0x0bd8` 指令序列，仅修 1 字节常量 `0x07 → 0x1F` 生成 `out/zvc_fl4_cap32.ko`（SHA-256 `deea00b5d04a...`），将单次开机热替换上限安全放宽至 **32 次**（最坏仅占 ~4–7 MB，零指针风险）。
+    2. 修复 `mlv2` `core.c`（重编 `core.bin`，`20,360 B`）：`reload_mod()` 在目标 mod 为 `OFF` 时原地重新 `parse_mod()` 刷新 SMNU 菜单项，保留 disabled 状态与合法 `sub_vals`。
+    3. 修复 [a7c_look_pack.c](../src/mods/a7c_look/a7c_look_pack.c)（重编 `A7CLookPack.mod`，`8,172 B`）：保留 `hot_swap` 真实错误码不被 `-16` 覆盖；若触发 `-28` 上限，自动将所选包缓存至 `/setting/a7c_enhance/looks.bin`（下次开机自动生效，且不破坏运行中 `state.bin`），并在 `A7C Look Pack` 菜单中将该项刷新为 `Reboot->包名`。
+    4. 更新 [deploy_a7c_enhance.py](../src/deploy_a7c_enhance.py)：`--mode update-bootd` 同步支持热更 `core.bin` + `zvc_fl4.ko`（锁定 `cap32` SHA-256）+ `a7c_bootd_arm` + `A7CLookPack/Tune.mod`。
+- **[验证与实机闭环验收]**：
+  - 全套 Unicorn 离线回归全部 `PASS`（`test_a7clook_mods_unicorn.py`、`test_mlv2_a7c_guard_unicorn.py`、官方 `test_mlv2_a7c_unicorn.py`、`test_a7c_bootd_unicorn.py`，以及新增的 32 次连续热切 + 第 33 次 `-28` 兜底 + OFF 状态原地刷新回归测试）。
+  - 通过 `deploy_a7c_enhance.py --mode update-bootd --confirm-flash` 完成实机逐字节校验部署（审计日志 `backups/deploy_update-bootd_20261210_224916.json`），冷重启后实机闭环验收通过，代码已推送 `origin/main`（commit `c2a8209`）。
+  - **实践规范落盘**：主力日常包推荐尽量塞满 14 款（包内切换 0 配额消耗、毫秒级瞬切）；专题/实验包按需分包，单次开机 32 次配额充足；日常高频调试优先使用 `--mode ram`（零 Flash 写入）。

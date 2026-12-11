@@ -120,7 +120,7 @@ python src/deploy_a7c_enhance.py --mode update-bootd --confirm-flash
   2. 确认相机 **蓝牙功能 = 开**，开机约 1 秒即进入取景并自动挂载第 7 页 **`Mods`**；
   3. 进 `Mods → A7C Look Pack` 点一次 **`Scan /ZVC List`** 刷出 SD 卡真实包名，选包后切到 **`A7C Look`** 即可直接盲操切换滤镜。
 
-详细硬件原理与更多命令见 👉 **[当前基线手册 (v1.2)](docs/current_baseline.md)** 与 **[LUT 转换与预演手册](docs/lut_conversion_workflow.md)**。
+详细硬件原理与更多命令见 👉 **[当前基线手册 (v1.3)](docs/current_baseline.md)** 与 **[LUT 转换与预演手册](docs/lut_conversion_workflow.md)**。
 
 ---
 
@@ -128,10 +128,10 @@ python src/deploy_a7c_enhance.py --mode update-bootd --confirm-flash
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| **[当前基线手册 (v1.2)](docs/current_baseline.md)** | **首选入口**：机内架构、实锤硬件参数、永久红线、部署命令与 V2.0 备忘 |
+| **[当前基线手册 (v1.3)](docs/current_baseline.md)** | **首选入口**：机内架构、实锤硬件参数、永久红线、部署命令与 V2.0 备忘 |
 | **[LUT 转换与离线预演手册](docs/lut_conversion_workflow.md)** | **日常高频**：`.cube/.dcp` 一键转包、单张 `.ARW` 离线试片与 8.3 拷卡步骤 |
 | **[`libInfraFsys.so` 只读 ABI](docs/v1_1_infra_fsys_abi.md)** | SD 卡只读接口规范与 exFAT 8.3 路径铁律 |
-| **[版本进度与变更日志](docs/PROGRESS.md)** | `v1.0 → v1.1 → v1.2` 完整里程碑与踩坑记录 |
+| **[版本进度与变更日志](docs/PROGRESS.md)** | `v1.0 → v1.1 → v1.2 → v1.3` 完整里程碑与踩坑记录 |
 | **[贡献指南 (Contributing)](CONTRIBUTING.md)** | 欢迎 PR：Clean-Room 红线、零真机测试与 Help Wanted 清单 |
 | [版本归档 (`docs/archive/`)](docs/archive/) | 按 `v1.0/` 与 `v1.1/` 归档的历史规划与复盘（仅供参考，非当前规范） |
 
